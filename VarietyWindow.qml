@@ -706,7 +706,6 @@ OverlayWindow {
                       anchors.fill: parent
                       anchors.margins: Style.space(2)
                       crop: true
-                      cache: false
                       url: win.shown && modelData.preview_path ? ("file://" + modelData.preview_path) : ""
                       visible: String(url) !== ""
                     }
@@ -851,7 +850,6 @@ OverlayWindow {
                     anchors.fill: parent
                     anchors.margins: Style.space(2)
                     crop: true
-                    cache: false
                     url: {
                       if (!win.shown || !win.selectedItem) return ""
                       var p = win.selectedItem.full_path || win.selectedItem.preview_path || ""

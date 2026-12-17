@@ -146,10 +146,9 @@ BarWidget {
   Loader {
     id: windowLoader
     active: root.windowRequested
-    sourceComponent: VarietyWindow {
-      host: root
-    }
+    source: Qt.resolvedUrl("VarietyWindow.qml")
     onLoaded: {
+      item.host = root
       if (root.pendingWindowTab !== "") {
         var tab = root.pendingWindowTab
         root.pendingWindowTab = ""
@@ -312,7 +311,6 @@ BarWidget {
           anchors.fill: parent
           anchors.margins: Style.space(2)
           crop: true
-          cache: false
           url: popup.visible && root.currentPath !== "" ? ("file://" + root.currentPath) : ""
           visible: String(url) !== ""
         }
