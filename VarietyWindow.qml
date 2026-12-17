@@ -1145,8 +1145,7 @@ OverlayWindow {
                     TextField {
                       width: parent.width - eyeBtn.implicitWidth - (clearKeyBtn.visible ? clearKeyBtn.implicitWidth + Style.space(4) : 0) - Style.space(4)
                       foreground: Commons.Color.popups.text
-                      password: true
-                      revealed: win.draftKeyRevealed
+                      password: !win.draftKeyRevealed
                       text: win.draftImmichKey
                       placeholderText: host && host.hasImmichApiKey && !win.draftClearKey
                         ? strings.t("settings.immichKeySet")
@@ -1440,7 +1439,7 @@ OverlayWindow {
               text: win.feedbackMsg
               color: win.feedbackIsError ? Commons.Color.urgent : Commons.Color.accent
               font.family: Style.font.family
-              font.pixelSize: Style.font.bodySmall
+              font.pixelSize: Style.font.bodySmall || Style.font.caption
             }
           }
         }

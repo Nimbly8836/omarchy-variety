@@ -50,7 +50,7 @@ BarWidget {
   property string activeStdinPayload: ""
   property var activeCallback: null
 
-  readonly property string scriptPath: String(Qt.resolvedUrl("scripts/variety.py")).replace(/^file:\/\//, "")
+  readonly property string scriptPath: String(Qt.resolvedUrl("scripts/variety.py")).replace(/^(?:file|qs):\/\//, "")
 
   function close() {
     popupOpen = false
@@ -153,6 +153,12 @@ BarWidget {
         var tab = root.pendingWindowTab
         root.pendingWindowTab = ""
         item.openWithTab(tab)
+      }
+    }
+    onStatusChanged: {
+      if (status === Loader.Error) {
+        root.lastError = "Failed to load VarietyWindow.qml"
+        root.windowRequested = false
       }
     }
   }
