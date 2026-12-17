@@ -19,6 +19,8 @@ OverlayWindow {
   property string searchText: ""
   property var galleryItems: []
   property int totalMatched: 0
+  property bool hasMore: false
+  property bool listAppending: false
   property bool filterSourceEnabled: true
   property string listError: ""
   property int selectedIndex: 0
@@ -136,13 +138,21 @@ OverlayWindow {
     draftWallhavenSorting = host.cfgWallhavenSorting || "toplist"
   }
 
-  function fetchGallery(forceRefresh) {
+  function fetchGallery(forceRefresh, append) {
     if (!host) return
+    var isAppend = append === true
+    if (isAppend && (listLoading || !hasMore)) return
     if (listProc.running) listProc.running = false
     listLoading = true
-    listError = ""
-    var cmd = ["/usr/bin/python3", host.scriptPath, "list", "--source", sourceFilter, "--limit", "120"]
-    if (forceRefresh === true) cmd.push("--force")
+    listAppending = isAppend
+    if (!isAppend) listError = ""
+    var offset = isAppend ? galleryItems.length : 0
+    var cmd = [
+      "/usr/bin/python3", host.scriptPath,
+      "list", "--source", sourceFilter,
+      "--limit", "60", "--offset", String(offset)
+    ]
+    if (forceRefresh === true && !isAppend) cmd.push("--force")
     if (searchText.trim() !== "") {
       cmd.push("--query")
       cmd.push(searchText.trim())
@@ -151,11 +161,14 @@ OverlayWindow {
     listProc.running = true
   }
 
-  function enqueueMissingThumbs(items) {
-    var missing = []
+  function enqueueMissingThumbs(items, append) {
+    var missing = append ? thumbQueue.slice() : []
+    var seen = {}
+    for (var j = 0; j < missing.length; j++) seen[missing[j]] = true
     for (var i = 0; i < items.length; i++) {
-      if (items[i].needs_thumb && !items[i].preview_path) {
+      if (items[i].needs_thumb && !items[i].preview_path && !seen[items[i].id]) {
         missing.push(items[i].id)
+        seen[items[i].id] = true
       }
     }
     thumbQueue = missing
@@ -287,22 +300,30 @@ OverlayWindow {
         try {
           var parsed = JSON.parse(raw)
           if (parsed && Array.isArray(parsed.items)) {
+            var isAppend = win.listAppending
             var prevId = win.selectedItem ? win.selectedItem.id : ""
-            win.galleryItems = parsed.items
-            win.totalMatched = Number(parsed.total) || parsed.items.length
+            if (isAppend) {
+              win.galleryItems = win.galleryItems.concat(parsed.items)
+            } else {
+              win.galleryItems = parsed.items
+            }
+            win.totalMatched = Number(parsed.total) || win.galleryItems.length
+            win.hasMore = parsed.has_more === true
             win.filterSourceEnabled = parsed.source_enabled !== false
             win.listError = parsed.error ? String(parsed.error) : ""
-            var nextIdx = 0
-            if (prevId) {
-              for (var i = 0; i < parsed.items.length; i++) {
-                if (parsed.items[i].id === prevId) {
-                  nextIdx = i
-                  break
+            if (!isAppend) {
+              var nextIdx = 0
+              if (prevId) {
+                for (var i = 0; i < win.galleryItems.length; i++) {
+                  if (win.galleryItems[i].id === prevId) {
+                    nextIdx = i
+                    break
+                  }
                 }
               }
+              win.selectedIndex = win.galleryItems.length > 0 ? nextIdx : -1
             }
-            win.selectedIndex = parsed.items.length > 0 ? nextIdx : -1
-            win.enqueueMissingThumbs(parsed.items)
+            win.enqueueMissingThumbs(parsed.items, isAppend)
             if (win.fullscreenOpen && win.selectedItem) {
               win.requestFullPreview(win.selectedItem)
             }
@@ -312,7 +333,10 @@ OverlayWindow {
         }
       }
     }
-    onExited: win.listLoading = false
+    onExited: {
+      win.listLoading = false
+      win.listAppending = false
+    }
   }
 
   Process {
@@ -598,9 +622,13 @@ OverlayWindow {
               Text {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
-                text: win.listLoading
+                text: win.listLoading && !win.listAppending
                   ? strings.t("status.busy")
-                  : strings.t("gallery.count").arg(Commons.I18n.formatNumber(win.totalMatched))
+                  : (win.hasMore
+                    ? strings.t("gallery.countPartial")
+                        .arg(Commons.I18n.formatNumber(win.galleryItems.length))
+                        .arg(Commons.I18n.formatNumber(win.totalMatched))
+                    : strings.t("gallery.count").arg(Commons.I18n.formatNumber(win.totalMatched)))
                 color: Qt.darker(Commons.Color.popups.text, 1.35)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
@@ -628,6 +656,31 @@ OverlayWindow {
                 cellWidth: Math.floor(width / 3)
                 cellHeight: Math.round(cellWidth * 0.68)
                 boundsBehavior: Flickable.StopAtBounds
+                onContentYChanged: {
+                  if (win.hasMore && !win.listLoading && contentHeight > 0
+                      && (contentY + height >= contentHeight - cellHeight * 1.5)) {
+                    win.fetchGallery(false, true)
+                  }
+                }
+                footer: Item {
+                  width: grid.width
+                  height: win.hasMore ? Style.space(44) : 0
+                  visible: win.hasMore
+
+                  Button {
+                    anchors.centerIn: parent
+                    text: win.listAppending
+                      ? strings.t("status.busy")
+                      : strings.t("gallery.loadMore")
+                          .arg(Commons.I18n.formatNumber(win.galleryItems.length))
+                          .arg(Commons.I18n.formatNumber(win.totalMatched))
+                    foreground: Commons.Color.popups.text
+                    bordered: true
+                    fontSize: Style.font.caption
+                    enabled: !win.listLoading
+                    onClicked: win.fetchGallery(false, true)
+                  }
+                }
 
                 delegate: Item {
                   required property var modelData

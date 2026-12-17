@@ -40,7 +40,7 @@ MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_THUMB_BYTES = 4 * 1024 * 1024
 MAX_HISTORY = 100
 MAX_CACHED_IMAGES = 60
-MAX_CACHED_THUMBS = 300
+MAX_CACHED_THUMBS = 600
 CATALOG_TTL_SECONDS = 6 * 3600
 
 DEFAULT_CONFIG = {
@@ -366,7 +366,7 @@ def fetch_immich_catalog(immich_cfg):
                 if wanted_albums and aname not in wanted_albums and aid not in wanted_albums:
                     continue
                 page = 1
-                while page <= 20:
+                while page <= 40:
                     res = http_fetch_json(
                         f"{base}/api/search/metadata",
                         headers=headers,
@@ -984,7 +984,7 @@ def index_all_items(cfg, catalog, state, include_disabled=False):
     return ordered, by_id
 
 
-def do_list(cfg, state, catalog, source_filter="all", query="", limit=120, force_refresh=False):
+def do_list(cfg, state, catalog, source_filter="all", query="", limit=60, offset=0, force_refresh=False):
     fetch_err = ""
     if source_filter in REMOTE_FETCHERS:
         # Browsing a specific remote tab fetches it on demand even if auto-rotation is off.
@@ -1019,13 +1019,15 @@ def do_list(cfg, state, catalog, source_filter="all", query="", limit=120, force
 
     rows = []
     matched_total = 0
-    cap = max(1, min(240, limit))
+    start = max(0, int(offset))
+    cap = max(1, min(240, int(limit)))
     for item in source_items:
         hay = f"{item.get('title', '')} {item.get('album', '')} {item.get('source', '')}".lower()
         if q and q not in hay:
             continue
+        idx = matched_total
         matched_total += 1
-        if len(rows) >= cap:
+        if idx < start or len(rows) >= cap:
             continue
         if item["source"] == "local":
             preview = item.get("path", "") if Path(item.get("path", "")).is_file() else ""
@@ -1054,7 +1056,9 @@ def do_list(cfg, state, catalog, source_filter="all", query="", limit=120, force
     return {
         "ok": True,
         "total": matched_total,
+        "offset": start,
         "shown": len(rows),
+        "has_more": (start + len(rows)) < matched_total,
         "source_enabled": source_enabled,
         "error": sanitize_text(fetch_err, 160),
         "items": rows,
@@ -1232,7 +1236,8 @@ def main():
     p_list = sub.add_parser("list")
     p_list.add_argument("--source", default="all")
     p_list.add_argument("--query", default="")
-    p_list.add_argument("--limit", type=int, default=120)
+    p_list.add_argument("--limit", type=int, default=60)
+    p_list.add_argument("--offset", type=int, default=0)
     p_list.add_argument("--force", action="store_true")
 
     p_prev_id = sub.add_parser("preview")
@@ -1331,6 +1336,7 @@ def main():
                 source_filter=args.source,
                 query=args.query,
                 limit=args.limit,
+                offset=args.offset,
                 force_refresh=args.force,
             )
         elif args.cmd == "preview":
