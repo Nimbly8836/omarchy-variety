@@ -1,0 +1,1552 @@
+import QtQuick
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+
+OverlayWindow {
+  id: win
+
+  property var host: null
+
+  Translations {
+    id: strings
+    directory: Qt.resolvedUrl("i18n")
+  }
+
+  property string activeTab: "gallery" // "gallery" | "settings"
+  property string sourceFilter: "all"
+  property string searchText: ""
+  property var galleryItems: []
+  property int totalMatched: 0
+  property bool filterSourceEnabled: true
+  property string listError: ""
+  property int selectedIndex: 0
+  property bool listLoading: false
+  property bool thumbLoading: false
+  property string thumbStdinPayload: ""
+  property var thumbQueue: []
+
+  // Fullscreen lightbox preview state
+  property bool fullscreenOpen: false
+  property bool fullLoading: false
+  property string fullscreenItemId: ""
+  property string fullscreenPath: ""
+
+  // Settings draft fields
+  property string draftImmichUrl: ""
+  property string draftImmichKey: ""
+  property bool draftClearKey: false
+  property bool draftKeyRevealed: false
+  property string draftImmichAlbums: ""
+  property string draftImmichShares: ""
+  property bool draftImmichLandscapeOnly: true
+  property bool draftImmichUseOriginal: false
+  property string draftLocalFolders: ""
+  property bool draftLocalIncludeTheme: true
+  property string draftFavoritesDir: ""
+  property string draftWallhavenQuery: ""
+  property string draftWallhavenSorting: "toplist"
+  property string feedbackMsg: ""
+  property bool feedbackIsError: false
+
+  readonly property var selectedItem: (selectedIndex >= 0 && selectedIndex < galleryItems.length)
+    ? galleryItems[selectedIndex]
+    : null
+
+  readonly property bool isSingleToggleableSource: sourceFilter === "local"
+    || sourceFilter === "immich"
+    || sourceFilter === "wallhaven"
+    || sourceFilter === "bing"
+
+  function openWithTab(tabName) {
+    activeTab = tabName || "gallery"
+    fullscreenOpen = false
+    feedbackMsg = ""
+    feedbackIsError = false
+    loadDraftFromHost()
+    shown = true
+    if (activeTab === "gallery") {
+      Qt.callLater(function() { fetchGallery(false) })
+    }
+    Qt.callLater(function() { keyScope.forceActiveFocus() })
+  }
+
+  function dismiss() {
+    fullscreenOpen = false
+    shown = false
+    draftImmichKey = ""
+    draftKeyRevealed = false
+    feedbackMsg = ""
+  }
+
+  function openFullscreen() {
+    if (!selectedItem) return
+    fullscreenOpen = true
+    requestFullPreview(selectedItem)
+    Qt.callLater(function() { keyScope.forceActiveFocus() })
+  }
+
+  function closeFullscreen() {
+    fullscreenOpen = false
+    Qt.callLater(function() { keyScope.forceActiveFocus() })
+  }
+
+  function stepSelection(delta) {
+    if (galleryItems.length === 0) return
+    var next = Math.max(0, Math.min(galleryItems.length - 1, selectedIndex + delta))
+    if (next !== selectedIndex) {
+      selectedIndex = next
+      grid.positionViewAtIndex(selectedIndex, GridView.Contain)
+      if (fullscreenOpen && selectedItem) {
+        requestFullPreview(selectedItem)
+      }
+    }
+  }
+
+  function requestFullPreview(item) {
+    if (!host || !item) return
+    fullscreenItemId = item.id
+    if (item.full_path) {
+      fullscreenPath = item.full_path
+      fullLoading = false
+      return
+    }
+    fullscreenPath = item.preview_path || ""
+    fullLoading = true
+    if (previewProc.running) previewProc.running = false
+    previewProc.command = ["/usr/bin/python3", host.scriptPath, "preview", item.id]
+    previewProc.running = true
+  }
+
+  function loadDraftFromHost() {
+    if (!host) return
+    draftImmichUrl = host.cfgImmichUrl || ""
+    draftImmichKey = ""
+    draftClearKey = false
+    draftKeyRevealed = false
+    draftImmichAlbums = host.cfgImmichAlbums || ""
+    draftImmichShares = host.cfgImmichShares || ""
+    draftImmichLandscapeOnly = host.cfgImmichLandscapeOnly === true
+    draftImmichUseOriginal = host.cfgImmichUseOriginal === true
+    draftLocalFolders = host.cfgLocalFolders || ""
+    draftLocalIncludeTheme = host.cfgLocalIncludeTheme !== false
+    draftFavoritesDir = host.cfgFavoritesDir || ""
+    draftWallhavenQuery = host.cfgWallhavenQuery || ""
+    draftWallhavenSorting = host.cfgWallhavenSorting || "toplist"
+  }
+
+  function fetchGallery(forceRefresh) {
+    if (!host) return
+    if (listProc.running) listProc.running = false
+    listLoading = true
+    listError = ""
+    var cmd = ["/usr/bin/python3", host.scriptPath, "list", "--source", sourceFilter, "--limit", "120"]
+    if (forceRefresh === true) cmd.push("--force")
+    if (searchText.trim() !== "") {
+      cmd.push("--query")
+      cmd.push(searchText.trim())
+    }
+    listProc.command = cmd
+    listProc.running = true
+  }
+
+  function enqueueMissingThumbs(items) {
+    var missing = []
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].needs_thumb && !items[i].preview_path) {
+        missing.push(items[i].id)
+      }
+    }
+    thumbQueue = missing
+    drainThumbQueue()
+  }
+
+  function drainThumbQueue() {
+    if (!shown || !host || thumbProc.running || thumbQueue.length === 0) return
+    var batch = thumbQueue.slice(0, 18)
+    thumbQueue = thumbQueue.slice(18)
+    thumbLoading = true
+    thumbStdinPayload = JSON.stringify(batch)
+    thumbProc.command = ["/usr/bin/python3", host.scriptPath, "thumbs"]
+    thumbProc.running = true
+  }
+
+  function applyThumbMap(thumbMap) {
+    if (!thumbMap || typeof thumbMap !== "object") return
+    var updated = []
+    var changed = false
+    for (var i = 0; i < galleryItems.length; i++) {
+      var item = galleryItems[i]
+      if (thumbMap[item.id] && item.preview_path !== thumbMap[item.id]) {
+        updated.push(Object.assign({}, item, { preview_path: thumbMap[item.id], needs_thumb: false }))
+        changed = true
+      } else {
+        updated.push(item)
+      }
+    }
+    if (changed) galleryItems = updated
+  }
+
+  function updateItemFullPath(itemId, path) {
+    if (!itemId || !path) return
+    var updated = []
+    var changed = false
+    for (var i = 0; i < galleryItems.length; i++) {
+      var item = galleryItems[i]
+      if (item.id === itemId && item.full_path !== path) {
+        updated.push(Object.assign({}, item, {
+          full_path: path,
+          preview_path: item.preview_path || path,
+          needs_thumb: false
+        }))
+        changed = true
+      } else {
+        updated.push(item)
+      }
+    }
+    if (changed) galleryItems = updated
+  }
+
+  function saveSettings() {
+    if (!host) return
+    var payload = {
+      immich_url: draftImmichUrl,
+      immich_albums: draftImmichAlbums,
+      immich_shared_links: draftImmichShares,
+      immich_landscape_only: draftImmichLandscapeOnly,
+      immich_use_original: draftImmichUseOriginal,
+      local_folders: draftLocalFolders,
+      local_include_theme: draftLocalIncludeTheme,
+      favorites_dir: draftFavoritesDir,
+      wallhaven_query: draftWallhavenQuery,
+      wallhaven_sorting: draftWallhavenSorting,
+      clear_immich_key: draftClearKey
+    }
+    if (!draftClearKey && draftImmichKey.trim() !== "") {
+      payload.immich_api_key = draftImmichKey.trim()
+    }
+    feedbackMsg = strings.t("status.busy")
+    feedbackIsError = false
+    host.runAction(["save-settings"], JSON.stringify(payload), function(data) {
+      if (data && data.last_error) {
+        win.feedbackMsg = data.last_error
+        win.feedbackIsError = true
+      } else {
+        win.feedbackMsg = strings.t("settings.saved")
+        win.feedbackIsError = false
+        win.loadDraftFromHost()
+        if (win.shown) win.fetchGallery(true)
+      }
+    })
+    draftImmichKey = ""
+    draftClearKey = false
+    draftKeyRevealed = false
+  }
+
+  function applySelected(item) {
+    if (!host || !item) return
+    host.runAction(["select", item.id], "", function() {
+      if (win.shown) win.fetchGallery(false)
+    })
+  }
+
+  function favoriteSelected(item) {
+    if (!host || !item) return
+    host.runAction(["favorite-item", item.id], "", function() {
+      if (win.shown) win.fetchGallery(false)
+    })
+  }
+
+  function blockSelected(item) {
+    if (!host || !item) return
+    host.runAction(["block-item", item.id], "", function() {
+      if (win.shown) {
+        win.fetchGallery(false)
+        if (win.fullscreenOpen && win.selectedItem) {
+          win.requestFullPreview(win.selectedItem)
+        }
+      }
+    })
+  }
+
+  Timer {
+    id: searchDebounce
+    interval: 220
+    repeat: false
+    onTriggered: win.fetchGallery(false)
+  }
+
+  Process {
+    id: listProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "").trim()
+        if (!raw) return
+        try {
+          var parsed = JSON.parse(raw)
+          if (parsed && Array.isArray(parsed.items)) {
+            var prevId = win.selectedItem ? win.selectedItem.id : ""
+            win.galleryItems = parsed.items
+            win.totalMatched = Number(parsed.total) || parsed.items.length
+            win.filterSourceEnabled = parsed.source_enabled !== false
+            win.listError = parsed.error ? String(parsed.error) : ""
+            var nextIdx = 0
+            if (prevId) {
+              for (var i = 0; i < parsed.items.length; i++) {
+                if (parsed.items[i].id === prevId) {
+                  nextIdx = i
+                  break
+                }
+              }
+            }
+            win.selectedIndex = parsed.items.length > 0 ? nextIdx : -1
+            win.enqueueMissingThumbs(parsed.items)
+            if (win.fullscreenOpen && win.selectedItem) {
+              win.requestFullPreview(win.selectedItem)
+            }
+          }
+        } catch (e) {
+          win.listError = "Failed to load gallery list"
+        }
+      }
+    }
+    onExited: win.listLoading = false
+  }
+
+  Process {
+    id: thumbProc
+    stdinEnabled: true
+    onRunningChanged: {
+      if (running && win.thumbStdinPayload !== "") {
+        var payload = win.thumbStdinPayload
+        win.thumbStdinPayload = ""
+        thumbProc.write(payload + "\n")
+      }
+    }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "").trim()
+        if (!raw) return
+        try {
+          var parsed = JSON.parse(raw)
+          if (parsed && parsed.thumbs) win.applyThumbMap(parsed.thumbs)
+        } catch (e) {}
+      }
+    }
+    onExited: {
+      win.thumbLoading = false
+      win.thumbStdinPayload = ""
+      Qt.callLater(win.drainThumbQueue)
+    }
+  }
+
+  Process {
+    id: previewProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var raw = String(text || "").trim()
+        if (!raw) return
+        try {
+          var parsed = JSON.parse(raw)
+          if (parsed && parsed.ok && parsed.path) {
+            win.updateItemFullPath(parsed.id, parsed.path)
+            if (win.fullscreenItemId === parsed.id) {
+              win.fullscreenPath = parsed.path
+            }
+          } else if (parsed && parsed.error) {
+            win.listError = String(parsed.error)
+          }
+        } catch (e) {}
+      }
+    }
+    onExited: win.fullLoading = false
+  }
+
+  // Dimmed backdrop; clicking outside closes fullscreen or dialog.
+  Rectangle {
+    anchors.fill: parent
+    color: Qt.rgba(0, 0, 0, win.fullscreenOpen ? 0.88 : 0.45)
+
+    MouseArea {
+      anchors.fill: parent
+      onClicked: {
+        if (win.fullscreenOpen) win.closeFullscreen()
+        else win.dismiss()
+      }
+    }
+  }
+
+  FocusScope {
+    id: keyScope
+    anchors.fill: parent
+    Keys.onEscapePressed: {
+      if (win.fullscreenOpen) win.closeFullscreen()
+      else win.dismiss()
+    }
+    Keys.onPressed: function(event) {
+      if (win.activeTab !== "gallery") return
+      if (searchField.activeFocus) return
+      if (event.key === Qt.Key_Left) {
+        win.stepSelection(-1)
+        event.accepted = true
+      } else if (event.key === Qt.Key_Right) {
+        win.stepSelection(1)
+        event.accepted = true
+      } else if (!win.fullscreenOpen && event.key === Qt.Key_Up) {
+        win.stepSelection(-3)
+        event.accepted = true
+      } else if (!win.fullscreenOpen && event.key === Qt.Key_Down) {
+        win.stepSelection(3)
+        event.accepted = true
+      } else if (event.key === Qt.Key_Space) {
+        if (win.fullscreenOpen) win.closeFullscreen()
+        else win.openFullscreen()
+        event.accepted = true
+      } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+        if (win.selectedItem) win.applySelected(win.selectedItem)
+        event.accepted = true
+      }
+    }
+
+    // ==================== MAIN CENTERED DIALOG ====================
+    BorderSurface {
+      id: dialog
+      anchors.centerIn: parent
+      visible: !win.fullscreenOpen
+      width: Math.round(Math.min(Math.max(Style.space(780), win.width * 0.74), Style.space(1080)))
+      height: Math.round(Math.min(Math.max(Style.space(540), win.height * 0.78), Style.space(720)))
+      color: Commons.Color.popups.background
+      borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
+      radius: Style.cornerRadius
+      padding: Style.space(16)
+
+      MouseArea {
+        anchors.fill: parent
+        z: -1
+      }
+
+      Column {
+        id: rootCol
+        anchors.fill: parent
+        anchors.margins: dialog.padding
+        spacing: Style.space(12)
+
+        // ================= TOP BAR =================
+        Item {
+          id: topBar
+          width: parent.width
+          height: Style.space(34)
+
+          Row {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(10)
+
+            Text {
+              textFormat: Text.PlainText
+              text: "󰸉  " + strings.t("title")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.title
+              font.bold: true
+              anchors.verticalCenter: parent.verticalCenter
+            }
+
+            Button {
+              iconText: "󰋹"
+              text: strings.t("tab.gallery")
+              foreground: Commons.Color.popups.text
+              selected: win.activeTab === "gallery"
+              bordered: true
+              onClicked: {
+                win.activeTab = "gallery"
+                win.fetchGallery(false)
+              }
+            }
+
+            Button {
+              iconText: "󰒓"
+              text: strings.t("tab.settings")
+              foreground: Commons.Color.popups.text
+              selected: win.activeTab === "settings"
+              bordered: true
+              onClicked: {
+                win.loadDraftFromHost()
+                win.feedbackMsg = ""
+                win.activeTab = "settings"
+              }
+            }
+          }
+
+          Row {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(6)
+
+            Button {
+              iconText: "󰑐"
+              tooltipText: strings.t("action.refresh")
+              foreground: Commons.Color.popups.text
+              bordered: true
+              enabled: !(host && host.busy) && !win.listLoading
+              opacity: enabled ? 1.0 : 0.45
+              onClicked: {
+                if (win.activeTab === "gallery") {
+                  win.fetchGallery(true)
+                } else if (host) {
+                  host.runAction(["refresh"], "", function() { win.fetchGallery(false) })
+                }
+              }
+            }
+
+            Button {
+              iconText: "󰅙"
+              tooltipText: strings.t("action.close")
+              foreground: Commons.Color.popups.text
+              bordered: true
+              onClicked: win.dismiss()
+            }
+          }
+        }
+
+        PanelSeparator {
+          width: parent.width
+          foreground: Commons.Color.popups.text
+        }
+
+        // ================= TAB 1: GALLERY PREVIEW =================
+        Column {
+          width: parent.width
+          height: parent.height - topBar.height - Style.space(26)
+          visible: win.activeTab === "gallery"
+          spacing: Style.space(10)
+
+          // Filter & Search Row
+          Item {
+            id: filterRow
+            width: parent.width
+            height: Style.space(34)
+
+            Row {
+              id: filterButtons
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(4)
+
+              Repeater {
+                model: [
+                  { id: "all", key: "filter.all" },
+                  { id: "local", key: "source.local" },
+                  { id: "immich", key: "source.immich" },
+                  { id: "wallhaven", key: "source.wallhaven" },
+                  { id: "bing", key: "source.bing" },
+                  { id: "favorites", key: "filter.favorites" }
+                ]
+                delegate: Button {
+                  required property var modelData
+                  text: strings.t(modelData.key)
+                  foreground: Commons.Color.popups.text
+                  selected: win.sourceFilter === modelData.id
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: {
+                    win.sourceFilter = modelData.id
+                    win.fetchGallery(false)
+                  }
+                }
+              }
+
+              Button {
+                visible: win.isSingleToggleableSource
+                iconText: win.filterSourceEnabled ? "󰗠" : "󰝦"
+                text: win.filterSourceEnabled ? strings.t("action.inRotation") : strings.t("action.addToRotation")
+                foreground: Commons.Color.popups.text
+                selected: win.filterSourceEnabled
+                bordered: true
+                fontSize: Style.font.caption
+                enabled: !(host && host.busy)
+                onClicked: {
+                  if (!host) return
+                  host.runAction(["toggle-source", win.sourceFilter], "", function() {
+                    win.fetchGallery(false)
+                  })
+                }
+              }
+            }
+
+            Row {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+
+              TextField {
+                id: searchField
+                width: Style.space(185)
+                foreground: Commons.Color.popups.text
+                text: win.searchText
+                placeholderText: strings.t("gallery.search")
+                onTextEdited: {
+                  win.searchText = text
+                  searchDebounce.restart()
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                anchors.verticalCenter: parent.verticalCenter
+                text: win.listLoading
+                  ? strings.t("status.busy")
+                  : strings.t("gallery.count").arg(Commons.I18n.formatNumber(win.totalMatched))
+                color: Qt.darker(Commons.Color.popups.text, 1.35)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          // Two-column split: GridView (left) + Large Preview (right)
+          Row {
+            width: parent.width
+            height: parent.height - filterRow.height - Style.space(10)
+            spacing: Style.space(14)
+
+            // Left: Scrollable Thumbnail Grid
+            Item {
+              id: gridPane
+              width: Math.round(parent.width * 0.63)
+              height: parent.height
+
+              GridView {
+                id: grid
+                anchors.fill: parent
+                clip: true
+                model: win.galleryItems
+                cellWidth: Math.floor(width / 3)
+                cellHeight: Math.round(cellWidth * 0.68)
+                boundsBehavior: Flickable.StopAtBounds
+
+                delegate: Item {
+                  required property var modelData
+                  required property int index
+                  width: grid.cellWidth
+                  height: grid.cellHeight
+
+                  readonly property bool isSel: win.selectedIndex === index
+
+                  BorderSurface {
+                    anchors.fill: parent
+                    anchors.margins: Style.space(4)
+                    radius: Style.spacing.labelGap
+                    color: Style.normalFillFor(Commons.Color.popups.text, Commons.Color.accent)
+                    borderSpec: Border.controlSpec(
+                      isSel ? "focus" : (tileArea.containsMouse ? "hover-cursor" : "normal"),
+                      Commons.Color.popups.text,
+                      Commons.Color.accent
+                    )
+
+                    SizedImage {
+                      id: tileImg
+                      anchors.fill: parent
+                      anchors.margins: Style.space(2)
+                      crop: true
+                      cache: false
+                      url: win.shown && modelData.preview_path ? ("file://" + modelData.preview_path) : ""
+                      visible: String(url) !== ""
+                    }
+
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.centerIn: parent
+                      visible: tileImg.status !== Image.Ready
+                      text: "󰸉"
+                      color: Qt.darker(Commons.Color.popups.text, 1.5)
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.title
+                    }
+
+                    Rectangle {
+                      anchors.left: parent.left
+                      anchors.right: parent.right
+                      anchors.bottom: parent.bottom
+                      anchors.margins: Style.space(2)
+                      height: Style.space(22)
+                      color: Qt.rgba(0, 0, 0, 0.58)
+
+                      Text {
+                        textFormat: Text.PlainText
+                        anchors.fill: parent
+                        anchors.leftMargin: Style.space(6)
+                        anchors.rightMargin: Style.space(6)
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: modelData.title || ""
+                        color: "#ffffff"
+                        font.family: Style.font.family
+                        font.pixelSize: Style.font.caption
+                      }
+                    }
+
+                    Row {
+                      anchors.top: parent.top
+                      anchors.right: parent.right
+                      anchors.margins: Style.space(6)
+                      spacing: Style.space(4)
+
+                      Rectangle {
+                        visible: modelData.is_current === true
+                        width: activeTxt.implicitWidth + Style.space(8)
+                        height: Style.space(18)
+                        radius: Style.space(4)
+                        color: Commons.Color.accent
+
+                        Text {
+                          id: activeTxt
+                          textFormat: Text.PlainText
+                          anchors.centerIn: parent
+                          text: strings.t("gallery.currentBadge")
+                          color: Commons.Color.background
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.caption
+                          font.bold: true
+                        }
+                      }
+
+                      Rectangle {
+                        visible: modelData.is_favorite === true
+                        width: Style.space(20)
+                        height: Style.space(18)
+                        radius: Style.space(4)
+                        color: Qt.rgba(0, 0, 0, 0.65)
+
+                        Text {
+                          textFormat: Text.PlainText
+                          anchors.centerIn: parent
+                          text: "󰋑"
+                          color: Commons.Color.accent
+                          font.family: Style.font.family
+                          font.pixelSize: Style.font.caption
+                        }
+                      }
+                    }
+
+                    MouseArea {
+                      id: tileArea
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: {
+                        win.selectedIndex = index
+                        keyScope.forceActiveFocus()
+                      }
+                      onDoubleClicked: {
+                        win.selectedIndex = index
+                        win.applySelected(modelData)
+                      }
+                    }
+                  }
+                }
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                anchors.centerIn: parent
+                visible: win.listLoading && win.galleryItems.length === 0
+                text: strings.t("gallery.loading")
+                color: Qt.darker(Commons.Color.popups.text, 1.35)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                anchors.centerIn: parent
+                visible: !win.listLoading && win.galleryItems.length === 0
+                text: win.listError !== "" ? win.listError : strings.t("gallery.empty")
+                color: win.listError !== "" ? Commons.Color.urgent : Qt.darker(Commons.Color.popups.text, 1.35)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+              }
+            }
+
+            // Right: Large Preview + Actions
+            BorderSurface {
+              width: parent.width - gridPane.width - Style.space(14)
+              height: parent.height
+              radius: Style.cornerRadius
+              color: Style.normalFillFor(Commons.Color.popups.text, Commons.Color.accent)
+              borderSpec: Border.controlSpec("normal", Commons.Color.popups.text, Commons.Color.accent)
+              padding: Style.space(12)
+
+              Column {
+                anchors.fill: parent
+                anchors.margins: Style.space(12)
+                spacing: Style.space(10)
+
+                BorderSurface {
+                  width: parent.width
+                  height: Math.round(parent.width * 0.62)
+                  radius: Style.spacing.labelGap
+                  color: Commons.Color.popups.background
+                  borderSpec: Border.controlSpec("normal", Commons.Color.popups.text, Commons.Color.accent)
+
+                  SizedImage {
+                    id: detailImg
+                    anchors.fill: parent
+                    anchors.margins: Style.space(2)
+                    crop: true
+                    cache: false
+                    url: {
+                      if (!win.shown || !win.selectedItem) return ""
+                      var p = win.selectedItem.full_path || win.selectedItem.preview_path || ""
+                      return p ? ("file://" + p) : ""
+                    }
+                    visible: String(url) !== ""
+                  }
+
+                  Text {
+                    textFormat: Text.PlainText
+                    anchors.centerIn: parent
+                    visible: detailImg.status !== Image.Ready
+                    text: "󰸉"
+                    color: Qt.darker(Commons.Color.popups.text, 1.4)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.displayLarge
+                  }
+
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: win.selectedItem ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: if (win.selectedItem) win.openFullscreen()
+                  }
+
+                  // Corner fullscreen badge on preview
+                  Rectangle {
+                    visible: !!win.selectedItem
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: Style.space(6)
+                    width: Style.space(28)
+                    height: Style.space(24)
+                    radius: Style.space(4)
+                    color: Qt.rgba(0, 0, 0, 0.62)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      anchors.centerIn: parent
+                      text: "󰊓"
+                      color: "#ffffff"
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.body
+                    }
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                  maximumLineCount: 2
+                  elide: Text.ElideRight
+                  text: win.selectedItem ? win.selectedItem.title : strings.t("empty")
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.subtitle
+                  font.bold: true
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  elide: Text.ElideRight
+                  visible: text !== ""
+                  text: {
+                    if (!win.selectedItem || !host) return ""
+                    var lbl = host.sourceLabel(win.selectedItem.source)
+                    if (lbl && win.selectedItem.album) return lbl + " · " + win.selectedItem.album
+                    return lbl
+                  }
+                  color: Qt.darker(Commons.Color.popups.text, 1.35)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+
+                Column {
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Row {
+                    width: parent.width
+                    spacing: Style.space(6)
+
+                    Button {
+                      width: Math.floor((parent.width - Style.space(6)) * 0.58)
+                      iconText: "󰄬"
+                      text: strings.t("action.apply")
+                      foreground: Commons.Color.popups.text
+                      selected: true
+                      bordered: true
+                      enabled: !(host && host.busy) && !!win.selectedItem
+                      opacity: enabled ? 1.0 : 0.45
+                      onClicked: win.applySelected(win.selectedItem)
+                    }
+
+                    Button {
+                      width: Math.floor((parent.width - Style.space(6)) * 0.42)
+                      iconText: "󰊓"
+                      text: strings.t("action.fullscreen")
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !!win.selectedItem
+                      opacity: enabled ? 1.0 : 0.45
+                      onClicked: win.openFullscreen()
+                    }
+                  }
+
+                  Row {
+                    width: parent.width
+                    spacing: Style.space(6)
+
+                    Button {
+                      width: Math.floor((parent.width - Style.space(6)) / 2)
+                      iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
+                      text: win.selectedItem && win.selectedItem.is_favorite
+                        ? strings.t("action.unfavorite")
+                        : strings.t("action.favorite")
+                      foreground: Commons.Color.popups.text
+                      selected: !!(win.selectedItem && win.selectedItem.is_favorite)
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !(host && host.busy) && !!win.selectedItem
+                      opacity: enabled ? 1.0 : 0.45
+                      onClicked: win.favoriteSelected(win.selectedItem)
+                    }
+
+                    Button {
+                      width: Math.floor((parent.width - Style.space(6)) / 2)
+                      iconText: "󰆴"
+                      text: strings.t("action.block")
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !(host && host.busy) && !!win.selectedItem
+                      opacity: enabled ? 1.0 : 0.45
+                      onClicked: win.blockSelected(win.selectedItem)
+                    }
+                  }
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                  text: strings.t("gallery.selectHint")
+                  color: Qt.darker(Commons.Color.popups.text, 1.45)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  wrapMode: Text.Wrap
+                  visible: text !== ""
+                  text: win.listError !== "" ? win.listError : (host ? host.lastError : "")
+                  color: Commons.Color.urgent
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+          }
+        }
+
+        // ================= TAB 2: SETTINGS EDITOR =================
+        Column {
+          width: parent.width
+          height: parent.height - topBar.height - Style.space(26)
+          visible: win.activeTab === "settings"
+          spacing: Style.space(10)
+
+          Flickable {
+            id: settingsScroll
+            width: parent.width
+            height: parent.height - settingsFooter.height - Style.space(10)
+            contentWidth: width
+            contentHeight: settingsForm.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+              id: settingsForm
+              width: settingsScroll.width
+              spacing: Style.space(12)
+
+              // --- Enabled Sources ---
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: strings.t("settings.activeSources")
+              }
+
+              Flow {
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                  text: strings.t("source.local")
+                  iconText: host && host.srcLocal ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: !!(host && host.srcLocal)
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: if (host) host.runAction(["toggle-source", "local"])
+                }
+
+                Button {
+                  text: strings.t("source.immich")
+                  iconText: host && host.srcImmich ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: !!(host && host.srcImmich)
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: if (host) host.runAction(["toggle-source", "immich"])
+                }
+
+                Button {
+                  text: strings.t("source.wallhaven")
+                  iconText: host && host.srcWallhaven ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: !!(host && host.srcWallhaven)
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: if (host) host.runAction(["toggle-source", "wallhaven"])
+                }
+
+                Button {
+                  text: strings.t("source.bing")
+                  iconText: host && host.srcBing ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: !!(host && host.srcBing)
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: if (host) host.runAction(["toggle-source", "bing"])
+                }
+              }
+
+              PanelSeparator {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+              }
+
+              // --- Immich ---
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: strings.t("settings.immich")
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(12)
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.immichUrl")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftImmichUrl
+                    placeholderText: "https://immich.example.com"
+                    onTextEdited: win.draftImmichUrl = text
+                  }
+                }
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.immichKey")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Row {
+                    width: parent.width
+                    spacing: Style.space(4)
+
+                    TextField {
+                      width: parent.width - eyeBtn.implicitWidth - (clearKeyBtn.visible ? clearKeyBtn.implicitWidth + Style.space(4) : 0) - Style.space(4)
+                      foreground: Commons.Color.popups.text
+                      password: true
+                      revealed: win.draftKeyRevealed
+                      text: win.draftImmichKey
+                      placeholderText: host && host.hasImmichApiKey && !win.draftClearKey
+                        ? strings.t("settings.immichKeySet")
+                        : strings.t("settings.immichKeyEmpty")
+                      onTextEdited: {
+                        win.draftImmichKey = text
+                        if (text.length > 0) win.draftClearKey = false
+                      }
+                    }
+
+                    Button {
+                      id: eyeBtn
+                      iconText: win.draftKeyRevealed ? "󰈉" : "󰈈"
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      onClicked: win.draftKeyRevealed = !win.draftKeyRevealed
+                    }
+
+                    Button {
+                      id: clearKeyBtn
+                      visible: !!(host && host.hasImmichApiKey) && !win.draftClearKey
+                      text: strings.t("action.clearKey")
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      fontSize: Style.font.caption
+                      onClicked: {
+                        win.draftClearKey = true
+                        win.draftImmichKey = ""
+                      }
+                    }
+                  }
+                }
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(12)
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.immichAlbums")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftImmichAlbums
+                    placeholderText: "Wallpapers, Favorites"
+                    onTextEdited: win.draftImmichAlbums = text
+                  }
+                }
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.immichShares")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftImmichShares
+                    placeholderText: "https://immich.example.com/share/..."
+                    onTextEdited: win.draftImmichShares = text
+                  }
+                }
+              }
+
+              Flow {
+                width: parent.width
+                spacing: Style.space(8)
+
+                Button {
+                  text: strings.t("settings.landscapeOnly")
+                  iconText: win.draftImmichLandscapeOnly ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: win.draftImmichLandscapeOnly
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: win.draftImmichLandscapeOnly = !win.draftImmichLandscapeOnly
+                }
+
+                Button {
+                  text: strings.t("settings.useOriginal")
+                  iconText: win.draftImmichUseOriginal ? "󰄬" : ""
+                  foreground: Commons.Color.popups.text
+                  selected: win.draftImmichUseOriginal
+                  bordered: true
+                  fontSize: Style.font.caption
+                  onClicked: win.draftImmichUseOriginal = !win.draftImmichUseOriginal
+                }
+              }
+
+              PanelSeparator {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+              }
+
+              // --- Local & Favorites ---
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: strings.t("settings.local")
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(12)
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.localFolders")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftLocalFolders
+                    placeholderText: "~/Pictures/Wallpapers"
+                    onTextEdited: win.draftLocalFolders = text
+                  }
+                }
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.favoritesDir")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftFavoritesDir
+                    placeholderText: "~/Pictures/Wallpapers/Favorites"
+                    onTextEdited: win.draftFavoritesDir = text
+                  }
+                }
+              }
+
+              Button {
+                text: strings.t("settings.includeTheme")
+                iconText: win.draftLocalIncludeTheme ? "󰄬" : ""
+                foreground: Commons.Color.popups.text
+                selected: win.draftLocalIncludeTheme
+                bordered: true
+                fontSize: Style.font.caption
+                onClicked: win.draftLocalIncludeTheme = !win.draftLocalIncludeTheme
+              }
+
+              PanelSeparator {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+              }
+
+              // --- Wallhaven & Blocklist ---
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: strings.t("settings.wallhaven")
+              }
+
+              Row {
+                width: parent.width
+                spacing: Style.space(12)
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("settings.wallhavenQuery")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  TextField {
+                    width: parent.width
+                    foreground: Commons.Color.popups.text
+                    text: win.draftWallhavenQuery
+                    placeholderText: "landscape / anime / minimal"
+                    onTextEdited: win.draftWallhavenQuery = text
+                  }
+                }
+
+                Column {
+                  width: Math.floor((parent.width - Style.space(12)) / 2)
+                  spacing: Style.space(4)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: strings.t("order.sequential")
+                    color: Qt.darker(Commons.Color.popups.text, 1.3)
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+
+                  Flow {
+                    width: parent.width
+                    spacing: Style.space(4)
+
+                    Repeater {
+                      model: ["toplist", "hot", "random"]
+                      delegate: Button {
+                        required property string modelData
+                        text: modelData
+                        foreground: Commons.Color.popups.text
+                        selected: win.draftWallhavenSorting === modelData
+                        bordered: true
+                        fontSize: Style.font.caption
+                        onClicked: win.draftWallhavenSorting = modelData
+                      }
+                    }
+
+                    Button {
+                      visible: !!(host && host.blockedCount > 0)
+                      text: strings.t("action.clearBlocked").arg(Commons.I18n.formatNumber(host ? host.blockedCount : 0))
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !(host && host.busy)
+                      onClicked: if (host) host.runAction(["clear-blocked"])
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Sticky footer for settings
+          Item {
+            id: settingsFooter
+            width: parent.width
+            height: Style.space(34)
+
+            Row {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+
+              Button {
+                text: strings.t("action.save")
+                iconText: "󰆓"
+                foreground: Commons.Color.popups.text
+                selected: true
+                bordered: true
+                enabled: !(host && host.busy)
+                onClicked: win.saveSettings()
+              }
+
+              Button {
+                text: strings.t("action.cancel")
+                foreground: Commons.Color.popups.text
+                bordered: true
+                onClicked: win.loadDraftFromHost()
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              visible: win.feedbackMsg !== ""
+              text: win.feedbackMsg
+              color: win.feedbackIsError ? Commons.Color.urgent : Commons.Color.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+            }
+          }
+        }
+      }
+    }
+
+    // ==================== FULLSCREEN LIGHTBOX PREVIEW ====================
+    Item {
+      id: lightbox
+      anchors.fill: parent
+      visible: win.fullscreenOpen
+
+      // Fullscreen image (preserve aspect ratio, fits entire monitor cleanly)
+      Image {
+        id: fullImage
+        anchors.fill: parent
+        anchors.margins: Style.space(28)
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        cache: false
+        smooth: true
+        source: win.fullscreenOpen && win.fullscreenPath !== "" ? ("file://" + win.fullscreenPath) : ""
+      }
+
+      // Click empty space around image to exit fullscreen
+      MouseArea {
+        anchors.fill: parent
+        z: -1
+        onClicked: win.closeFullscreen()
+      }
+
+      // Floating top info pill
+      BorderSurface {
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: Style.space(18)
+        width: Math.min(parent.width - Style.space(48), topInfoRow.implicitWidth + Style.space(28))
+        height: Style.space(36)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.92)
+        borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, 1)
+
+        Row {
+          id: topInfoRow
+          anchors.centerIn: parent
+          spacing: Style.space(10)
+
+          Text {
+            textFormat: Text.PlainText
+            text: win.selectedItem ? win.selectedItem.title : ""
+            color: Commons.Color.popups.text
+            font.family: Style.font.family
+            font.pixelSize: Style.font.body
+            font.bold: true
+            elide: Text.ElideRight
+            maximumLineCount: 1
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: (win.selectedIndex + 1) + " / " + win.galleryItems.length
+            color: Qt.darker(Commons.Color.popups.text, 1.3)
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            visible: win.fullLoading
+            text: strings.t("gallery.loadingFull")
+            color: Commons.Color.accent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
+      }
+
+      // Floating bottom action bar
+      BorderSurface {
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: Style.space(22)
+        width: bottomBarRow.implicitWidth + Style.space(20)
+        height: bottomBarRow.implicitHeight + Style.space(14)
+        radius: Style.cornerRadius
+        color: Qt.rgba(Commons.Color.popups.background.r, Commons.Color.popups.background.g, Commons.Color.popups.background.b, 0.92)
+        borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, 1)
+
+        Row {
+          id: bottomBarRow
+          anchors.centerIn: parent
+          spacing: Style.space(6)
+          LayoutMirroring.enabled: false
+          LayoutMirroring.childrenInherit: true
+
+          Button {
+            iconText: "󰒮"
+            tooltipText: strings.t("action.prev")
+            foreground: Commons.Color.popups.text
+            bordered: true
+            enabled: win.selectedIndex > 0
+            opacity: enabled ? 1.0 : 0.4
+            onClicked: win.stepSelection(-1)
+          }
+
+          Button {
+            iconText: "󰄬"
+            text: strings.t("action.apply")
+            foreground: Commons.Color.popups.text
+            selected: true
+            bordered: true
+            enabled: !(host && host.busy) && !!win.selectedItem
+            onClicked: win.applySelected(win.selectedItem)
+          }
+
+          Button {
+            iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
+            tooltipText: win.selectedItem && win.selectedItem.is_favorite
+              ? strings.t("action.unfavorite")
+              : strings.t("action.favorite")
+            foreground: Commons.Color.popups.text
+            selected: !!(win.selectedItem && win.selectedItem.is_favorite)
+            bordered: true
+            enabled: !(host && host.busy) && !!win.selectedItem
+            onClicked: win.favoriteSelected(win.selectedItem)
+          }
+
+          Button {
+            iconText: "󰆴"
+            tooltipText: strings.t("action.block")
+            foreground: Commons.Color.popups.text
+            bordered: true
+            enabled: !(host && host.busy) && !!win.selectedItem
+            onClicked: win.blockSelected(win.selectedItem)
+          }
+
+          Button {
+            iconText: "󰒭"
+            tooltipText: strings.t("action.next")
+            foreground: Commons.Color.popups.text
+            bordered: true
+            enabled: win.selectedIndex >= 0 && win.selectedIndex + 1 < win.galleryItems.length
+            opacity: enabled ? 1.0 : 0.4
+            onClicked: win.stepSelection(1)
+          }
+
+          Button {
+            iconText: "󰊔"
+            text: strings.t("action.exitFullscreen")
+            foreground: Commons.Color.popups.text
+            bordered: true
+            onClicked: win.closeFullscreen()
+          }
+        }
+      }
+    }
+  }
+}
