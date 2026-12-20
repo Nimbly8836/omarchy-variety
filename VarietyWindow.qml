@@ -36,11 +36,12 @@ Item {
   property string thumbStdinPayload: ""
   property var thumbQueue: []
 
-  // Fullscreen lightbox preview state
+  // Fullscreen & detail full-resolution preview state
   property bool fullscreenOpen: false
   property bool fullLoading: false
   property string fullscreenItemId: ""
   property string fullscreenPath: ""
+  property var pendingPreviewItem: null
 
   // Settings draft fields
   property int draftIntervalMinutes: 30
@@ -133,6 +134,8 @@ Item {
   function dismiss() {
     fullscreenOpen = false
     shown = false
+    pendingPreviewItem = null
+    if (previewProc.running) previewProc.running = false
     draftImmichKey = ""
     draftKeyRevealed = false
     feedbackMsg = ""
@@ -163,16 +166,22 @@ Item {
   }
 
   function requestFullPreview(item) {
-    if (!host || !item) return
+    if (!host || !item || !item.id) return
     fullscreenItemId = item.id
     if (item.full_path) {
+      pendingPreviewItem = null
       fullscreenPath = item.full_path
       fullLoading = false
       return
     }
     fullscreenPath = item.preview_path || ""
     fullLoading = true
-    if (previewProc.running) previewProc.running = false
+    if (previewProc.running) {
+      pendingPreviewItem = item
+      previewProc.running = false
+      return
+    }
+    pendingPreviewItem = null
     previewProc.command = ["/usr/bin/python3", host.scriptPath, "preview", item.id]
     previewProc.running = true
   }
@@ -508,7 +517,15 @@ Item {
         } catch (e) {}
       }
     }
-    onExited: win.fullLoading = false
+    onExited: {
+      if (win.pendingPreviewItem) {
+        var next = win.pendingPreviewItem
+        win.pendingPreviewItem = null
+        win.requestFullPreview(next)
+      } else {
+        win.fullLoading = false
+      }
+    }
   }
 
   // ==================== GALLERY WINDOW (NORMAL FLOATING WINDOW) ====================
@@ -912,6 +929,7 @@ Item {
                       onClicked: {
                         win.selectedIndex = index
                         keyScope.forceActiveFocus()
+                        win.requestFullPreview(win.selectedItem)
                       }
                       onDoubleClicked: {
                         win.selectedIndex = index
@@ -1000,6 +1018,31 @@ Item {
                     anchors.fill: parent
                     cursorShape: win.selectedItem ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: if (win.selectedItem) win.openFullscreen()
+                  }
+
+                  // Corner loading badge while fetching full-resolution image on click
+                  Rectangle {
+                    visible: win.fullLoading
+                      && !!win.selectedItem
+                      && win.fullscreenItemId === win.selectedItem.id
+                      && !win.selectedItem.full_path
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: Style.space(6)
+                    width: detailLoadTxt.implicitWidth + Style.space(12)
+                    height: Style.space(22)
+                    radius: Style.space(4)
+                    color: Qt.rgba(0, 0, 0, 0.70)
+
+                    Text {
+                      id: detailLoadTxt
+                      textFormat: Text.PlainText
+                      anchors.centerIn: parent
+                      text: strings.t("gallery.loadingFull")
+                      color: Commons.Color.accent
+                      font.family: Style.font.family
+                      font.pixelSize: Style.font.caption
+                    }
                   }
 
                   // Corner fullscreen badge on preview
