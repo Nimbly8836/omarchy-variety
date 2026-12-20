@@ -4,11 +4,13 @@
 import importlib.util
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/variety.py"
 
@@ -43,6 +45,97 @@ class VarietyTests(unittest.TestCase):
         self.assertEqual(mod.detect_image_ext(b"\xff\xd8\xff\xe0abc"), ".jpg")
         self.assertEqual(mod.detect_image_ext(b"RIFF1234WEBPxxxx"), ".webp")
         self.assertIsNone(mod.detect_image_ext(b"<html>not an image</html>"))
+
+    def test_image_dimensions_and_bomb_rejection(self):
+        mod = load_module()
+        self.assertEqual(mod.parse_image_dimensions(PNG_1X1), (1, 1))
+        self.assertEqual(mod.validate_downloaded_image(PNG_1X1), ".png")
+
+        # Crafted 20000x20000 PNG header (400 MP decompression bomb in tiny byte payload)
+        bomb_png = b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", 20000, 20000) + b"\x08\x02\x00\x00\x00"
+        self.assertEqual(mod.parse_image_dimensions(bomb_png), (20000, 20000))
+        with self.assertRaises(ValueError):
+            mod.validate_downloaded_image(bomb_png)
+
+        # Valid JPEG SOF0 header (1920x1080)
+        jpeg_1080p = b"\xff\xd8\xff\xc0" + struct.pack(">HBHH", 11, 8, 1080, 1920) + b"\x03\x01\x11\x00"
+        self.assertEqual(mod.parse_image_dimensions(jpeg_1080p), (1920, 1080))
+        self.assertEqual(mod.validate_downloaded_image(jpeg_1080p), ".jpg")
+
+        # Valid GIF header (800x600)
+        gif_800 = b"GIF89a" + struct.pack("<HH", 800, 600) + b"\x00\x00"
+        self.assertEqual(mod.parse_image_dimensions(gif_800), (800, 600))
+        self.assertEqual(mod.validate_downloaded_image(gif_800), ".gif")
+
+    def test_https_only_and_unbounded_redirect_body_protection(self):
+        mod = load_module()
+
+        # Plaintext HTTP URLs must be rejected before any connection is made
+        with self.assertRaises(ValueError):
+            mod.http_fetch_bytes("http://immich.example.com/api/albums", headers={"x-api-key": "secret"})
+
+        items, err = mod.fetch_immich_catalog({"url": "http://immich.example.com"})
+        self.assertEqual(items, [])
+        self.assertIn("https://", err)
+
+        # Redirect responses must NOT read body before enforcing redirect policy
+        class FakeRedirectResponse:
+            status = 302
+            def __init__(self, location):
+                self._loc = location
+                self.read_called = False
+            def getheader(self, name):
+                return self._loc if name.lower() == "location" else None
+            def read(self, *args, **kwargs):
+                self.read_called = True
+                raise AssertionError("Redirect body must not be read")
+
+        class FakeConn:
+            def __init__(self, resp):
+                self._resp = resp
+                self.closed = False
+            def request(self, *args, **kwargs):
+                pass
+            def getresponse(self):
+                return self._resp
+            def close(self):
+                self.closed = True
+
+        resp_blocked = FakeRedirectResponse("https://evil.example.com/huge")
+        conn_blocked = FakeConn(resp_blocked)
+        with mock.patch.object(mod.http.client, "HTTPSConnection", return_value=conn_blocked):
+            with self.assertRaises(mod.HttpStatusError):
+                mod.http_fetch_bytes("https://immich.example.com/api/albums", allow_redirects=False)
+        self.assertFalse(resp_blocked.read_called)
+        self.assertTrue(conn_blocked.closed)
+
+        # Redirect downgrade from https -> http must also be rejected without reading body
+        resp_downgrade = FakeRedirectResponse("http://insecure.example.com/img.png")
+        conn_downgrade = FakeConn(resp_downgrade)
+        with mock.patch.object(mod.http.client, "HTTPSConnection", return_value=conn_downgrade):
+            with self.assertRaises(ValueError):
+                mod.http_fetch_bytes("https://example.com/a", allow_redirects=True)
+        self.assertFalse(resp_downgrade.read_called)
+        self.assertTrue(conn_downgrade.closed)
+
+        # Oversized Content-Length must be rejected before reading body
+        class FakeHugeResponse:
+            status = 200
+            def __init__(self):
+                self.read_called = False
+            def getheader(self, name):
+                return str(mod.MAX_JSON_BYTES + 1) if name.lower() == "content-length" else None
+            def read(self, *args, **kwargs):
+                self.read_called = True
+                return b""
+
+        resp_huge = FakeHugeResponse()
+        conn_huge = FakeConn(resp_huge)
+        with mock.patch.object(mod.http.client, "HTTPSConnection", return_value=conn_huge):
+            with self.assertRaises(ValueError):
+                mod.http_fetch_bytes("https://example.com/huge.json")
+        self.assertFalse(resp_huge.read_called)
+        self.assertTrue(conn_huge.closed)
 
     def test_rotation_history_favorite_and_blocklist_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,6 +212,14 @@ class VarietyTests(unittest.TestCase):
             self.assertTrue(s7b["random_interval"])
             self.assertGreaterEqual(s7b["active_interval_minutes"], 5)
             self.assertLessEqual(s7b["active_interval_minutes"], 60)
+
+            s8_http = run_cli(
+                "save-settings",
+                stdin_text=json.dumps({
+                    "immich_url": "http://immich.example.com/",
+                }) + "\n",
+            )
+            self.assertIn("https://", s8_http["last_error"])
 
             s8 = run_cli(
                 "save-settings",

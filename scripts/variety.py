@@ -13,13 +13,14 @@ import random
 import re
 import shutil
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 APP_NAME = "omarchy-variety"
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP_NAME
@@ -38,6 +39,10 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 MAX_JSON_BYTES = 2 * 1024 * 1024
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
 MAX_THUMB_BYTES = 4 * 1024 * 1024
+MAX_IMAGE_DIM = 12000
+MAX_IMAGE_PIXELS = 40_000_000
+MAX_THUMB_DIM = 4096
+MAX_THUMB_PIXELS = 8_000_000
 MAX_HISTORY = 100
 MAX_CACHED_IMAGES = 60
 MAX_CACHED_THUMBS = 600
@@ -189,40 +194,47 @@ def read_immich_key():
         return ""
 
 
+def validate_https_url(url: str):
+    parsed = urlparse(str(url or "").strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("URL must use https://")
+    return parsed
+
+
 def http_fetch_bytes(url, headers=None, method="GET", body=None, timeout=15, max_bytes=MAX_JSON_BYTES, allow_redirects=False):
     current_url = url
     max_hops = 3 if allow_redirects else 0
     for hop in range(max_hops + 1):
-        parsed = urlparse(current_url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            raise ValueError("Unsupported URL scheme")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        parsed = validate_https_url(current_url)
+        port = parsed.port or 443
         target = parsed.path or "/"
         if parsed.query:
             target = f"{target}?{parsed.query}"
         req_headers = {"User-Agent": "OmarchyVariety/1.0"}
         if headers and hop == 0:
             req_headers.update(headers)
-        if parsed.scheme == "https":
-            conn = http.client.HTTPSConnection(parsed.hostname, port, timeout=timeout, context=ssl.create_default_context())
-        else:
-            conn = http.client.HTTPConnection(parsed.hostname, port, timeout=timeout)
+        conn = http.client.HTTPSConnection(parsed.hostname, port, timeout=timeout, context=ssl.create_default_context())
         try:
             conn.request(method, target, body=body, headers=req_headers)
             resp = conn.getresponse()
             if resp.status in (301, 302, 303, 307, 308):
                 loc = resp.getheader("Location")
-                resp.read()
                 if not allow_redirects or not loc or hop >= max_hops:
                     raise HttpStatusError(resp.status, f"Redirect blocked ({resp.status})")
-                if loc.startswith("/"):
-                    current_url = f"{parsed.scheme}://{parsed.netloc}{loc}"
-                else:
-                    current_url = loc
+                next_url = urljoin(current_url, loc)
+                validate_https_url(next_url)
+                current_url = next_url
                 continue
             if resp.status < 200 or resp.status >= 300:
-                resp.read(1024)
                 raise HttpStatusError(resp.status, f"HTTP {resp.status}")
+            content_length = resp.getheader("Content-Length")
+            if content_length is not None:
+                try:
+                    if int(content_length) > max_bytes:
+                        raise ValueError(f"Response exceeds {max_bytes} bytes")
+                except ValueError as exc:
+                    if "exceeds" in str(exc):
+                        raise
             chunks = []
             total = 0
             while True:
@@ -274,6 +286,98 @@ def detect_image_ext(data: bytes):
     if data.startswith(b"BM"):
         return ".bmp"
     return None
+
+
+def parse_image_dimensions(data: bytes):
+    ext = detect_image_ext(data)
+    if ext == ".png":
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            return None
+        w, h = struct.unpack(">II", data[16:24])
+        return (w, h) if w > 0 and h > 0 else None
+    if ext == ".gif":
+        if len(data) < 10:
+            return None
+        w, h = struct.unpack("<HH", data[6:10])
+        return (w, h) if w > 0 and h > 0 else None
+    if ext == ".bmp":
+        if len(data) < 26:
+            return None
+        dib_size = struct.unpack("<I", data[14:18])[0]
+        if dib_size == 12:
+            w, h = struct.unpack("<HH", data[18:22])
+        else:
+            w, h = struct.unpack("<ii", data[18:26])
+            h = abs(h)
+        return (w, h) if w > 0 and h > 0 else None
+    if ext == ".webp":
+        if len(data) < 30:
+            return None
+        chunk_id = data[12:16]
+        if chunk_id == b"VP8X" and len(data) >= 30:
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return (w, h) if w > 0 and h > 0 else None
+        if chunk_id == b"VP8 " and len(data) >= 30:
+            if data[23:26] != b"\x9d\x01\x2a":
+                return None
+            raw_w, raw_h = struct.unpack("<HH", data[26:30])
+            w, h = raw_w & 0x3FFF, raw_h & 0x3FFF
+            return (w, h) if w > 0 and h > 0 else None
+        if chunk_id == b"VP8L" and len(data) >= 25:
+            if data[20] != 0x2F:
+                return None
+            bits = struct.unpack("<I", data[21:25])[0]
+            w = 1 + (bits & 0x3FFF)
+            h = 1 + ((bits >> 14) & 0x3FFF)
+            return (w, h) if w > 0 and h > 0 else None
+        return None
+    if ext == ".jpg":
+        i = 2
+        n = len(data)
+        sof_markers = {
+            0xC0, 0xC1, 0xC2, 0xC3,
+            0xC5, 0xC6, 0xC7,
+            0xC9, 0xCA, 0xCB,
+            0xCD, 0xCE, 0xCF,
+        }
+        while i + 3 < n:
+            if data[i] != 0xFF:
+                return None
+            while i < n and data[i] == 0xFF:
+                i += 1
+            if i >= n:
+                return None
+            marker = data[i]
+            i += 1
+            if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+                continue
+            if i + 2 > n:
+                return None
+            seg_len = struct.unpack(">H", data[i:i + 2])[0]
+            if seg_len < 2 or i + seg_len > n:
+                return None
+            if marker in sof_markers:
+                if seg_len < 7:
+                    return None
+                h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                return (w, h) if w > 0 and h > 0 else None
+            i += seg_len
+        return None
+    return None
+
+
+def validate_downloaded_image(data: bytes, max_dim=MAX_IMAGE_DIM, max_pixels=MAX_IMAGE_PIXELS):
+    ext = detect_image_ext(data)
+    if not ext:
+        raise ValueError("Downloaded payload is not a supported image")
+    dims = parse_image_dimensions(data)
+    if not dims:
+        raise ValueError("Could not read image dimensions")
+    w, h = dims
+    if w > max_dim or h > max_dim or (w * h) > max_pixels:
+        raise ValueError(f"Image dimensions {w}x{h} exceed safety limit")
+    return ext
 
 
 def prune_image_cache():
@@ -329,6 +433,10 @@ def fetch_immich_catalog(immich_cfg):
     base = str(immich_cfg.get("url") or "").rstrip("/")
     if not base:
         return [], "Immich URL is empty"
+    try:
+        validate_https_url(base)
+    except ValueError:
+        return [], "Immich URL must use https://"
     api_key = read_immich_key()
     shared_links = [s.strip() for s in immich_cfg.get("shared_links", []) if isinstance(s, str) and s.strip()]
     landscape_only = bool(immich_cfg.get("landscape_only", True))
@@ -513,6 +621,7 @@ def materialize_item(item, cfg):
     headers = {}
     if item["source"] == "immich":
         base = str(cfg["sources"]["immich"].get("url") or "").rstrip("/")
+        validate_https_url(base)
         aid = item["asset_id"]
         use_orig = bool(cfg["sources"]["immich"].get("use_original", False))
         endpoint = f"/api/assets/{aid}/original" if use_orig else f"/api/assets/{aid}/thumbnail?size=preview"
@@ -532,9 +641,7 @@ def materialize_item(item, cfg):
         allow_redirects = True
 
     raw = http_fetch_bytes(url, headers=headers, timeout=25, max_bytes=MAX_IMAGE_BYTES, allow_redirects=allow_redirects)
-    ext = detect_image_ext(raw)
-    if not ext:
-        raise ValueError("Downloaded payload is not a supported image")
+    ext = validate_downloaded_image(raw, max_dim=MAX_IMAGE_DIM, max_pixels=MAX_IMAGE_PIXELS)
 
     target = IMAGES_CACHE_DIR / f"{digest}{ext}"
     fd, tmp_name = tempfile.mkstemp(prefix=".img.", dir=IMAGES_CACHE_DIR)
@@ -867,9 +974,10 @@ def do_save_settings(cfg, state, catalog, no_refresh=False):
     if "immich_url" in payload:
         url = str(payload["immich_url"] or "").strip().rstrip("/")
         if url:
-            parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname:
-                state["last_error"] = "Immich URL must start with http:// or https://"
+            try:
+                validate_https_url(url)
+            except ValueError:
+                state["last_error"] = "Immich URL must start with https://"
                 save_state(state)
                 return build_status(cfg, state, catalog)
         immich["url"] = url
@@ -949,6 +1057,10 @@ def materialize_thumb(item, cfg):
     headers = {}
     if item["source"] == "immich":
         base = str(cfg["sources"]["immich"].get("url") or "").rstrip("/")
+        try:
+            validate_https_url(base)
+        except ValueError:
+            return ""
         aid = item["asset_id"]
         endpoint = f"/api/assets/{aid}/thumbnail?size=thumbnail"
         share_key = item.get("share_key")
@@ -968,8 +1080,9 @@ def materialize_thumb(item, cfg):
         allow_redirects = True
 
     raw = http_fetch_bytes(url, headers=headers, timeout=15, max_bytes=MAX_THUMB_BYTES, allow_redirects=allow_redirects)
-    ext = detect_image_ext(raw)
-    if not ext:
+    try:
+        ext = validate_downloaded_image(raw, max_dim=MAX_THUMB_DIM, max_pixels=MAX_THUMB_PIXELS)
+    except ValueError:
         return ""
     THUMBS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(item["id"].encode("utf-8")).hexdigest()[:24]

@@ -1972,7 +1972,7 @@ Item {
         }
       }
 
-      // Fullscreen image (preserve aspect ratio, fits entire monitor cleanly)
+      // Fullscreen image (preserve aspect ratio, decode bounded to monitor physical size)
       Image {
         id: fullImage
         anchors.fill: parent
@@ -1981,7 +1981,13 @@ Item {
         asynchronous: true
         cache: false
         smooth: true
-        source: win.fullscreenOpen && win.fullscreenPath !== "" ? ("file://" + win.fullscreenPath) : ""
+        readonly property int maxDecodeWidth: Math.min(4096, Math.max(1, Math.ceil(width * Screen.devicePixelRatio)))
+        readonly property int maxDecodeHeight: Math.min(4096, Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+        sourceSize.width: maxDecodeWidth
+        sourceSize.height: maxDecodeHeight
+        source: win.fullscreenOpen && win.fullscreenPath !== "" && width > 0 && height > 0
+          ? ("file://" + win.fullscreenPath)
+          : ""
       }
 
       // Floating top info pill
