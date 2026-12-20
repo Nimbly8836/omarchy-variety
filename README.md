@@ -9,12 +9,12 @@ A **Variety-inspired** multi-source wallpaper rotator, gallery browser, and full
 ## Features / 功能特性
 
 - **Bar Quick Panel / 状态栏快捷面板**
-  - Left-click: compact quick-control popup (current wallpaper preview, Prev / Pause / Next / Favorite / Block, interval `5m / 15m / 30m / 1h / 3h`, random/sequential order, source toggles).
+  - Left-click: compact quick-control popup with centered transport controls (`Favorite / Prev / Pause / Next / Block`), interval presets (`5m / 15m / 30m / 1h / 3h`), random/sequential order, random interval toggle, and source toggles.
   - Right-click: next wallpaper immediately · Middle-click: pause/resume rotation.
-- **Standalone Gallery & Fullscreen Lightbox / 独立图库与全屏预览**
-  - 3-column thumbnail grid with search and source filtering (`All`, `Local`, `Immich`, `Wallhaven`, `Bing`, `Favorites`).
-  - Browse any source on demand and toggle whether it participates in scheduled rotation.
-  - **Fullscreen Lightbox** (`Space` or click preview): fetches high-res image on demand; supports `←` / `→` / `Enter` / `Esc` navigation.
+- **Standalone Gallery, Settings & Fullscreen Lightbox / 独立图库、设置与全屏预览**
+  - Regular Hyprland window for the 3-column thumbnail grid with infinite scroll, search, source filtering (`All`, `Local`, `Immich`, `Wallhaven`, `Bing`, `Favorites`), and on-demand high-res preview when clicking any image.
+  - Centered Settings modal with draggable interval slider (`1–180m`), hidden click-to-type custom minutes input (`1–1440m`), preset buttons, and a Random time toggle.
+  - **Fullscreen Lightbox** (`Space` or click preview): loads full resolution on demand with `←` / `→` / `Enter` / `Esc` navigation.
 - **Multi-Source Support / 多图源支持**
   - **Local folders** (current Omarchy theme backgrounds + custom directories)
   - **Immich** (API key stored in a dedicated `0600` file via `stdin`, or album shared links; optional landscape-only & preview/original toggle)
