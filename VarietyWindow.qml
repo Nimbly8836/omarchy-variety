@@ -1,12 +1,14 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-OverlayWindow {
+Item {
   id: win
 
+  property bool shown: false
   property var host: null
 
   Translations {
@@ -86,7 +88,7 @@ OverlayWindow {
     if (!selectedItem) return
     fullscreenOpen = true
     requestFullPreview(selectedItem)
-    Qt.callLater(function() { keyScope.forceActiveFocus() })
+    Qt.callLater(function() { lightboxKeyScope.forceActiveFocus() })
   }
 
   function closeFullscreen() {
@@ -390,152 +392,151 @@ OverlayWindow {
     onExited: win.fullLoading = false
   }
 
-  // Dimmed backdrop; clicking outside closes fullscreen or dialog.
-  Rectangle {
-    anchors.fill: parent
-    color: Qt.rgba(0, 0, 0, win.fullscreenOpen ? 0.88 : 0.45)
+  // ==================== MAIN DRAGGABLE WINDOW ====================
+  // Real XDG toplevel FloatingWindow so Hyprland Super + drag/resize/close work natively.
+  FloatingWindow {
+    id: mainWin
+    title: strings.t("title")
+    color: Commons.Color.popups.background
+    implicitWidth: Math.round(Style.space(980))
+    implicitHeight: Math.round(Style.space(660))
+    minimumSize: Qt.size(Math.round(Style.space(780)), Math.round(Style.space(520)))
+    visible: win.shown
 
-    MouseArea {
+    onVisibleChanged: {
+      if (!visible && win.shown) win.dismiss()
+    }
+
+    FocusScope {
+      id: keyScope
       anchors.fill: parent
-      onClicked: {
+      focus: true
+      Keys.onEscapePressed: {
         if (win.fullscreenOpen) win.closeFullscreen()
         else win.dismiss()
       }
-    }
-  }
-
-  FocusScope {
-    id: keyScope
-    anchors.fill: parent
-    Keys.onEscapePressed: {
-      if (win.fullscreenOpen) win.closeFullscreen()
-      else win.dismiss()
-    }
-    Keys.onPressed: function(event) {
-      if (win.activeTab !== "gallery") return
-      if (searchField.activeFocus) return
-      if (event.key === Qt.Key_Left) {
-        win.stepSelection(-1)
-        event.accepted = true
-      } else if (event.key === Qt.Key_Right) {
-        win.stepSelection(1)
-        event.accepted = true
-      } else if (!win.fullscreenOpen && event.key === Qt.Key_Up) {
-        win.stepSelection(-3)
-        event.accepted = true
-      } else if (!win.fullscreenOpen && event.key === Qt.Key_Down) {
-        win.stepSelection(3)
-        event.accepted = true
-      } else if (event.key === Qt.Key_Space) {
-        if (win.fullscreenOpen) win.closeFullscreen()
-        else win.openFullscreen()
-        event.accepted = true
-      } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-        if (win.selectedItem) win.applySelected(win.selectedItem)
-        event.accepted = true
-      }
-    }
-
-    // ==================== MAIN CENTERED DIALOG ====================
-    BorderSurface {
-      id: dialog
-      anchors.centerIn: parent
-      visible: !win.fullscreenOpen
-      width: Math.round(Math.min(Math.max(Style.space(780), win.width * 0.74), Style.space(1080)))
-      height: Math.round(Math.min(Math.max(Style.space(540), win.height * 0.78), Style.space(720)))
-      color: Commons.Color.popups.background
-      borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
-      radius: Style.cornerRadius
-      padding: Style.space(16)
-
-      MouseArea {
-        anchors.fill: parent
-        z: -1
+      Keys.onPressed: function(event) {
+        if (win.activeTab !== "gallery") return
+        if (searchField.activeFocus) return
+        if (event.key === Qt.Key_Left) {
+          win.stepSelection(-1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Right) {
+          win.stepSelection(1)
+          event.accepted = true
+        } else if (!win.fullscreenOpen && event.key === Qt.Key_Up) {
+          win.stepSelection(-3)
+          event.accepted = true
+        } else if (!win.fullscreenOpen && event.key === Qt.Key_Down) {
+          win.stepSelection(3)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Space) {
+          if (win.fullscreenOpen) win.closeFullscreen()
+          else win.openFullscreen()
+          event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          if (win.selectedItem) win.applySelected(win.selectedItem)
+          event.accepted = true
+        }
       }
 
-      Column {
-        id: rootCol
+      Item {
+        id: dialog
         anchors.fill: parent
-        anchors.margins: dialog.padding
-        spacing: Style.space(12)
+        anchors.margins: Style.space(16)
 
-        // ================= TOP BAR =================
-        Item {
-          id: topBar
-          width: parent.width
-          height: Style.space(34)
+        Column {
+          id: rootCol
+          anchors.fill: parent
+          spacing: Style.space(12)
 
-          Row {
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(10)
+          // ================= TOP BAR =================
+          Item {
+            id: topBar
+            width: parent.width
+            height: Style.space(34)
 
-            Text {
-              textFormat: Text.PlainText
-              text: "󰸉  " + strings.t("title")
-              color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.title
-              font.bold: true
+            Row {
+              anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
-            }
+              spacing: Style.space(8)
 
-            Button {
-              iconText: "󰋹"
-              text: strings.t("tab.gallery")
-              foreground: Commons.Color.popups.text
-              selected: win.activeTab === "gallery"
-              bordered: true
-              onClicked: {
-                win.activeTab = "gallery"
-                win.fetchGallery(false)
+              Text {
+                textFormat: Text.PlainText
+                text: "󰸉  " + strings.t("title")
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.title
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
               }
-            }
 
-            Button {
-              iconText: "󰒓"
-              text: strings.t("tab.settings")
-              foreground: Commons.Color.popups.text
-              selected: win.activeTab === "settings"
-              bordered: true
-              onClicked: {
-                win.loadDraftFromHost()
-                win.feedbackMsg = ""
-                win.activeTab = "settings"
+              Item { width: Style.space(4); height: 1 }
+
+              Button {
+                width: Style.space(116)
+                height: Style.space(32)
+                iconText: "󰋹"
+                text: strings.t("tab.gallery")
+                foreground: Commons.Color.popups.text
+                selected: win.activeTab === "gallery"
+                bordered: true
+                onClicked: {
+                  win.activeTab = "gallery"
+                  win.fetchGallery(false)
+                }
               }
-            }
-          }
 
-          Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(6)
-
-            Button {
-              iconText: "󰑐"
-              tooltipText: strings.t("action.refresh")
-              foreground: Commons.Color.popups.text
-              bordered: true
-              enabled: !(host && host.busy) && !win.listLoading
-              opacity: enabled ? 1.0 : 0.45
-              onClicked: {
-                if (win.activeTab === "gallery") {
-                  win.fetchGallery(true)
-                } else if (host) {
-                  host.runAction(["refresh"], "", function() { win.fetchGallery(false) })
+              Button {
+                width: Style.space(116)
+                height: Style.space(32)
+                iconText: "󰒓"
+                text: strings.t("tab.settings")
+                foreground: Commons.Color.popups.text
+                selected: win.activeTab === "settings"
+                bordered: true
+                onClicked: {
+                  win.loadDraftFromHost()
+                  win.feedbackMsg = ""
+                  win.activeTab = "settings"
                 }
               }
             }
 
-            Button {
-              iconText: "󰅙"
-              tooltipText: strings.t("action.close")
-              foreground: Commons.Color.popups.text
-              bordered: true
-              onClicked: win.dismiss()
+            Row {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(6)
+
+              Button {
+                width: Style.space(32)
+                height: Style.space(32)
+                iconText: "󰑐"
+                tooltipText: strings.t("action.refresh")
+                foreground: Commons.Color.popups.text
+                bordered: true
+                enabled: !(host && host.busy) && !win.listLoading
+                opacity: enabled ? 1.0 : 0.45
+                onClicked: {
+                  if (win.activeTab === "gallery") {
+                    win.fetchGallery(true)
+                  } else if (host) {
+                    host.runAction(["refresh"], "", function() { win.fetchGallery(false) })
+                  }
+                }
+              }
+
+              Button {
+                width: Style.space(32)
+                height: Style.space(32)
+                iconText: "󰅙"
+                tooltipText: strings.t("action.close")
+                foreground: Commons.Color.popups.text
+                bordered: true
+                onClicked: win.dismiss()
+              }
             }
           }
-        }
 
         PanelSeparator {
           width: parent.width
@@ -572,6 +573,8 @@ OverlayWindow {
                 ]
                 delegate: Button {
                   required property var modelData
+                  width: Math.max(implicitWidth, Style.space(62))
+                  height: Style.space(30)
                   text: strings.t(modelData.key)
                   foreground: Commons.Color.popups.text
                   selected: win.sourceFilter === modelData.id
@@ -586,6 +589,7 @@ OverlayWindow {
 
               Button {
                 visible: win.isSingleToggleableSource
+                height: Style.space(30)
                 iconText: win.filterSourceEnabled ? "󰗠" : "󰝦"
                 text: win.filterSourceEnabled ? strings.t("action.inRotation") : strings.t("action.addToRotation")
                 foreground: Commons.Color.popups.text
@@ -610,6 +614,7 @@ OverlayWindow {
               TextField {
                 id: searchField
                 width: Style.space(185)
+                height: Style.space(30)
                 foreground: Commons.Color.popups.text
                 text: win.searchText
                 placeholderText: strings.t("gallery.search")
@@ -925,69 +930,70 @@ OverlayWindow {
                   font.pixelSize: Style.font.caption
                 }
 
-                Column {
+                Grid {
+                  id: detailActionGrid
                   width: parent.width
-                  spacing: Style.space(6)
+                  columns: 2
+                  rowSpacing: Style.space(6)
+                  columnSpacing: Style.space(6)
 
-                  Row {
-                    width: parent.width
-                    spacing: Style.space(6)
+                  readonly property int btnWidth: Math.floor((width - columnSpacing) / 2)
+                  readonly property int btnHeight: Style.space(32)
 
-                    Button {
-                      width: Math.floor((parent.width - Style.space(6)) * 0.58)
-                      iconText: "󰄬"
-                      text: strings.t("action.apply")
-                      foreground: Commons.Color.popups.text
-                      selected: true
-                      bordered: true
-                      enabled: !(host && host.busy) && !!win.selectedItem
-                      opacity: enabled ? 1.0 : 0.45
-                      onClicked: win.applySelected(win.selectedItem)
-                    }
-
-                    Button {
-                      width: Math.floor((parent.width - Style.space(6)) * 0.42)
-                      iconText: "󰊓"
-                      text: strings.t("action.fullscreen")
-                      foreground: Commons.Color.popups.text
-                      bordered: true
-                      fontSize: Style.font.caption
-                      enabled: !!win.selectedItem
-                      opacity: enabled ? 1.0 : 0.45
-                      onClicked: win.openFullscreen()
-                    }
+                  Button {
+                    width: detailActionGrid.btnWidth
+                    height: detailActionGrid.btnHeight
+                    iconText: "󰄬"
+                    text: strings.t("action.apply")
+                    foreground: Commons.Color.popups.text
+                    selected: true
+                    bordered: true
+                    fontSize: Style.font.caption
+                    enabled: !(host && host.busy) && !!win.selectedItem
+                    opacity: enabled ? 1.0 : 0.45
+                    onClicked: win.applySelected(win.selectedItem)
                   }
 
-                  Row {
-                    width: parent.width
-                    spacing: Style.space(6)
+                  Button {
+                    width: detailActionGrid.btnWidth
+                    height: detailActionGrid.btnHeight
+                    iconText: "󰊓"
+                    text: strings.t("action.fullscreen")
+                    foreground: Commons.Color.popups.text
+                    bordered: true
+                    fontSize: Style.font.caption
+                    enabled: !!win.selectedItem
+                    opacity: enabled ? 1.0 : 0.45
+                    onClicked: win.openFullscreen()
+                  }
 
-                    Button {
-                      width: Math.floor((parent.width - Style.space(6)) / 2)
-                      iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
-                      text: win.selectedItem && win.selectedItem.is_favorite
-                        ? strings.t("action.unfavorite")
-                        : strings.t("action.favorite")
-                      foreground: Commons.Color.popups.text
-                      selected: !!(win.selectedItem && win.selectedItem.is_favorite)
-                      bordered: true
-                      fontSize: Style.font.caption
-                      enabled: !(host && host.busy) && !!win.selectedItem
-                      opacity: enabled ? 1.0 : 0.45
-                      onClicked: win.favoriteSelected(win.selectedItem)
-                    }
+                  Button {
+                    width: detailActionGrid.btnWidth
+                    height: detailActionGrid.btnHeight
+                    iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
+                    text: win.selectedItem && win.selectedItem.is_favorite
+                      ? strings.t("action.unfavorite")
+                      : strings.t("action.favorite")
+                    foreground: Commons.Color.popups.text
+                    selected: !!(win.selectedItem && win.selectedItem.is_favorite)
+                    bordered: true
+                    fontSize: Style.font.caption
+                    enabled: !(host && host.busy) && !!win.selectedItem
+                    opacity: enabled ? 1.0 : 0.45
+                    onClicked: win.favoriteSelected(win.selectedItem)
+                  }
 
-                    Button {
-                      width: Math.floor((parent.width - Style.space(6)) / 2)
-                      iconText: "󰆴"
-                      text: strings.t("action.block")
-                      foreground: Commons.Color.popups.text
-                      bordered: true
-                      fontSize: Style.font.caption
-                      enabled: !(host && host.busy) && !!win.selectedItem
-                      opacity: enabled ? 1.0 : 0.45
-                      onClicked: win.blockSelected(win.selectedItem)
-                    }
+                  Button {
+                    width: detailActionGrid.btnWidth
+                    height: detailActionGrid.btnHeight
+                    iconText: "󰆴"
+                    text: strings.t("action.block")
+                    foreground: Commons.Color.popups.text
+                    bordered: true
+                    fontSize: Style.font.caption
+                    enabled: !(host && host.busy) && !!win.selectedItem
+                    opacity: enabled ? 1.0 : 0.45
+                    onClicked: win.blockSelected(win.selectedItem)
                   }
                 }
 
@@ -1044,11 +1050,17 @@ OverlayWindow {
                 text: strings.t("settings.activeSources")
               }
 
-              Flow {
+              Row {
+                id: settingsSourcesRow
                 width: parent.width
-                spacing: Style.space(6)
+                spacing: Style.space(8)
+
+                readonly property int btnWidth: Math.floor((width - spacing * 3) / 4)
+                readonly property int btnHeight: Style.space(32)
 
                 Button {
+                  width: settingsSourcesRow.btnWidth
+                  height: settingsSourcesRow.btnHeight
                   text: strings.t("source.local")
                   iconText: host && host.srcLocal ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1059,6 +1071,8 @@ OverlayWindow {
                 }
 
                 Button {
+                  width: settingsSourcesRow.btnWidth
+                  height: settingsSourcesRow.btnHeight
                   text: strings.t("source.immich")
                   iconText: host && host.srcImmich ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1069,6 +1083,8 @@ OverlayWindow {
                 }
 
                 Button {
+                  width: settingsSourcesRow.btnWidth
+                  height: settingsSourcesRow.btnHeight
                   text: strings.t("source.wallhaven")
                   iconText: host && host.srcWallhaven ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1079,6 +1095,8 @@ OverlayWindow {
                 }
 
                 Button {
+                  width: settingsSourcesRow.btnWidth
+                  height: settingsSourcesRow.btnHeight
                   text: strings.t("source.bing")
                   iconText: host && host.srcBing ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1143,7 +1161,8 @@ OverlayWindow {
                     spacing: Style.space(4)
 
                     TextField {
-                      width: parent.width - eyeBtn.implicitWidth - (clearKeyBtn.visible ? clearKeyBtn.implicitWidth + Style.space(4) : 0) - Style.space(4)
+                      id: keyField
+                      width: parent.width - eyeBtn.width - (clearKeyBtn.visible ? clearKeyBtn.width + Style.space(4) : 0) - Style.space(4)
                       foreground: Commons.Color.popups.text
                       password: !win.draftKeyRevealed
                       text: win.draftImmichKey
@@ -1158,6 +1177,8 @@ OverlayWindow {
 
                     Button {
                       id: eyeBtn
+                      width: keyField.height
+                      height: keyField.height
                       iconText: win.draftKeyRevealed ? "󰈉" : "󰈈"
                       foreground: Commons.Color.popups.text
                       bordered: true
@@ -1167,6 +1188,8 @@ OverlayWindow {
                     Button {
                       id: clearKeyBtn
                       visible: !!(host && host.hasImmichApiKey) && !win.draftClearKey
+                      width: Math.max(implicitWidth, Style.space(64))
+                      height: keyField.height
                       text: strings.t("action.clearKey")
                       foreground: Commons.Color.popups.text
                       bordered: true
@@ -1227,11 +1250,15 @@ OverlayWindow {
                 }
               }
 
-              Flow {
+              Row {
                 width: parent.width
-                spacing: Style.space(8)
+                spacing: Style.space(12)
+
+                readonly property int halfWidth: Math.floor((width - spacing) / 2)
 
                 Button {
+                  width: parent.halfWidth
+                  height: Style.space(32)
                   text: strings.t("settings.landscapeOnly")
                   iconText: win.draftImmichLandscapeOnly ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1242,6 +1269,8 @@ OverlayWindow {
                 }
 
                 Button {
+                  width: parent.halfWidth
+                  height: Style.space(32)
                   text: strings.t("settings.useOriginal")
                   iconText: win.draftImmichUseOriginal ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1312,6 +1341,8 @@ OverlayWindow {
               }
 
               Button {
+                width: Math.floor((parent.width - Style.space(12)) / 2)
+                height: Style.space(32)
                 text: strings.t("settings.includeTheme")
                 iconText: win.draftLocalIncludeTheme ? "󰄬" : ""
                 foreground: Commons.Color.popups.text
@@ -1370,14 +1401,19 @@ OverlayWindow {
                     font.pixelSize: Style.font.caption
                   }
 
-                  Flow {
+                  Row {
+                    id: wallhavenSortRow
                     width: parent.width
-                    spacing: Style.space(4)
+                    spacing: Style.space(6)
+
+                    readonly property int btnWidth: Math.floor((width - spacing * 2) / 3)
 
                     Repeater {
                       model: ["toplist", "hot", "random"]
                       delegate: Button {
                         required property string modelData
+                        width: wallhavenSortRow.btnWidth
+                        height: Style.space(30)
                         text: modelData
                         foreground: Commons.Color.popups.text
                         selected: win.draftWallhavenSorting === modelData
@@ -1386,18 +1422,21 @@ OverlayWindow {
                         onClicked: win.draftWallhavenSorting = modelData
                       }
                     }
-
-                    Button {
-                      visible: !!(host && host.blockedCount > 0)
-                      text: strings.t("action.clearBlocked").arg(Commons.I18n.formatNumber(host ? host.blockedCount : 0))
-                      foreground: Commons.Color.popups.text
-                      bordered: true
-                      fontSize: Style.font.caption
-                      enabled: !(host && host.busy)
-                      onClicked: if (host) host.runAction(["clear-blocked"])
-                    }
                   }
                 }
+              }
+
+              Button {
+                visible: !!(host && host.blockedCount > 0)
+                width: Math.floor((parent.width - Style.space(12)) / 2)
+                height: Style.space(32)
+                iconText: "󰆴"
+                text: strings.t("action.clearBlocked").arg(Commons.I18n.formatNumber(host ? host.blockedCount : 0))
+                foreground: Commons.Color.popups.text
+                bordered: true
+                fontSize: Style.font.caption
+                enabled: !(host && host.busy)
+                onClicked: if (host) host.runAction(["clear-blocked"])
               }
             }
           }
@@ -1406,7 +1445,7 @@ OverlayWindow {
           Item {
             id: settingsFooter
             width: parent.width
-            height: Style.space(34)
+            height: Style.space(36)
 
             Row {
               anchors.left: parent.left
@@ -1414,6 +1453,8 @@ OverlayWindow {
               spacing: Style.space(8)
 
               Button {
+                width: Style.space(116)
+                height: Style.space(34)
                 text: strings.t("action.save")
                 iconText: "󰆓"
                 foreground: Commons.Color.popups.text
@@ -1424,7 +1465,10 @@ OverlayWindow {
               }
 
               Button {
+                width: Style.space(116)
+                height: Style.space(34)
                 text: strings.t("action.cancel")
+                iconText: "󰜺"
                 foreground: Commons.Color.popups.text
                 bordered: true
                 onClicked: win.loadDraftFromHost()
@@ -1445,12 +1489,44 @@ OverlayWindow {
         }
       }
     }
+  }
 
-    // ==================== FULLSCREEN LIGHTBOX PREVIEW ====================
-    Item {
-      id: lightbox
+  // ==================== FULLSCREEN LIGHTBOX PREVIEW ====================
+  // Dedicated fullscreen OverlayWindow only active during full-res image preview.
+  OverlayWindow {
+    id: lightboxWin
+    shown: win.fullscreenOpen
+
+    Rectangle {
       anchors.fill: parent
-      visible: win.fullscreenOpen
+      color: Qt.rgba(0, 0, 0, 0.90)
+
+      MouseArea {
+        anchors.fill: parent
+        onClicked: win.closeFullscreen()
+      }
+    }
+
+    FocusScope {
+      id: lightboxKeyScope
+      anchors.fill: parent
+      focus: true
+      Keys.onEscapePressed: win.closeFullscreen()
+      Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Left) {
+          win.stepSelection(-1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Right) {
+          win.stepSelection(1)
+          event.accepted = true
+        } else if (event.key === Qt.Key_Space) {
+          win.closeFullscreen()
+          event.accepted = true
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+          if (win.selectedItem) win.applySelected(win.selectedItem)
+          event.accepted = true
+        }
+      }
 
       // Fullscreen image (preserve aspect ratio, fits entire monitor cleanly)
       Image {
@@ -1462,13 +1538,6 @@ OverlayWindow {
         cache: false
         smooth: true
         source: win.fullscreenOpen && win.fullscreenPath !== "" ? ("file://" + win.fullscreenPath) : ""
-      }
-
-      // Click empty space around image to exit fullscreen
-      MouseArea {
-        anchors.fill: parent
-        z: -1
-        onClicked: win.closeFullscreen()
       }
 
       // Floating top info pill
@@ -1519,7 +1588,7 @@ OverlayWindow {
         }
       }
 
-      // Floating bottom action bar
+      // Floating bottom action bar — uniform heights & symmetrical icon/action sizing
       BorderSurface {
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
@@ -1537,7 +1606,13 @@ OverlayWindow {
           LayoutMirroring.enabled: false
           LayoutMirroring.childrenInherit: true
 
+          readonly property int iconBtnWidth: Style.space(36)
+          readonly property int textBtnWidth: Style.space(132)
+          readonly property int btnHeight: Style.space(34)
+
           Button {
+            width: bottomBarRow.iconBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: "󰒮"
             tooltipText: strings.t("action.prev")
             foreground: Commons.Color.popups.text
@@ -1548,16 +1623,21 @@ OverlayWindow {
           }
 
           Button {
+            width: bottomBarRow.textBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: "󰄬"
             text: strings.t("action.apply")
             foreground: Commons.Color.popups.text
             selected: true
             bordered: true
+            fontSize: Style.font.caption
             enabled: !(host && host.busy) && !!win.selectedItem
             onClicked: win.applySelected(win.selectedItem)
           }
 
           Button {
+            width: bottomBarRow.iconBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
             tooltipText: win.selectedItem && win.selectedItem.is_favorite
               ? strings.t("action.unfavorite")
@@ -1570,6 +1650,8 @@ OverlayWindow {
           }
 
           Button {
+            width: bottomBarRow.iconBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: "󰆴"
             tooltipText: strings.t("action.block")
             foreground: Commons.Color.popups.text
@@ -1579,6 +1661,8 @@ OverlayWindow {
           }
 
           Button {
+            width: bottomBarRow.iconBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: "󰒭"
             tooltipText: strings.t("action.next")
             foreground: Commons.Color.popups.text
@@ -1589,10 +1673,13 @@ OverlayWindow {
           }
 
           Button {
+            width: bottomBarRow.textBtnWidth
+            height: bottomBarRow.btnHeight
             iconText: "󰊔"
             text: strings.t("action.exitFullscreen")
             foreground: Commons.Color.popups.text
             bordered: true
+            fontSize: Style.font.caption
             onClicked: win.closeFullscreen()
           }
         }
