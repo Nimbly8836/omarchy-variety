@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -375,55 +376,21 @@ BarWidget {
         }
       }
 
-      // Quick transport controls — 5 equal-width symmetrical icon buttons
-      Row {
+      // Quick transport controls — strictly symmetrical around center axis:
+      // [Favorite] [Prev] [Pause/Play (center)] [Next] [Block]
+      RowLayout {
         id: transportRow
         width: parent.width
         spacing: Style.space(6)
         LayoutMirroring.enabled: false
         LayoutMirroring.childrenInherit: true
 
-        readonly property int btnWidth: Math.floor((width - spacing * 4) / 5)
         readonly property int btnHeight: Style.space(30)
 
         Button {
-          width: transportRow.btnWidth
-          height: transportRow.btnHeight
-          iconText: "󰒮"
-          tooltipText: strings.t("action.prev")
-          foreground: Commons.Color.popups.text
-          bordered: true
-          enabled: !root.busy && root.canPrev
-          opacity: enabled ? 1.0 : 0.4
-          onClicked: root.runAction(["prev"])
-        }
-
-        Button {
-          width: transportRow.btnWidth
-          height: transportRow.btnHeight
-          iconText: root.paused ? "󰐊" : "󰏤"
-          tooltipText: root.paused ? strings.t("action.resume") : strings.t("action.pause")
-          foreground: Commons.Color.popups.text
-          selected: !root.paused
-          bordered: true
-          enabled: !root.busy
-          onClicked: root.runAction(["toggle-pause"])
-        }
-
-        Button {
-          width: transportRow.btnWidth
-          height: transportRow.btnHeight
-          iconText: "󰒭"
-          tooltipText: strings.t("action.next")
-          foreground: Commons.Color.popups.text
-          bordered: true
-          enabled: !root.busy
-          onClicked: root.runAction(["next"])
-        }
-
-        Button {
-          width: transportRow.btnWidth
-          height: transportRow.btnHeight
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: transportRow.btnHeight
           iconText: root.isFavorite ? "󰋑" : "󰋕"
           tooltipText: root.isFavorite ? strings.t("action.unfavorite") : strings.t("action.favorite")
           foreground: Commons.Color.popups.text
@@ -435,8 +402,47 @@ BarWidget {
         }
 
         Button {
-          width: transportRow.btnWidth
-          height: transportRow.btnHeight
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: transportRow.btnHeight
+          iconText: "󰒮"
+          tooltipText: strings.t("action.prev")
+          foreground: Commons.Color.popups.text
+          bordered: true
+          enabled: !root.busy && root.canPrev
+          opacity: enabled ? 1.0 : 0.4
+          onClicked: root.runAction(["prev"])
+        }
+
+        Button {
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: transportRow.btnHeight
+          iconText: root.paused ? "󰐊" : "󰏤"
+          tooltipText: root.paused ? strings.t("action.resume") : strings.t("action.pause")
+          foreground: Commons.Color.popups.text
+          selected: !root.paused
+          bordered: true
+          enabled: !root.busy
+          onClicked: root.runAction(["toggle-pause"])
+        }
+
+        Button {
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: transportRow.btnHeight
+          iconText: "󰒭"
+          tooltipText: strings.t("action.next")
+          foreground: Commons.Color.popups.text
+          bordered: true
+          enabled: !root.busy
+          onClicked: root.runAction(["next"])
+        }
+
+        Button {
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: transportRow.btnHeight
           iconText: "󰆴"
           tooltipText: strings.t("action.block")
           foreground: Commons.Color.popups.text
@@ -452,7 +458,7 @@ BarWidget {
         foreground: Commons.Color.popups.text
       }
 
-      // Interval + Order rows — 5 equal-width interval chips + full-width order toggle
+      // Interval + Order rows — strictly flush 5-col presets + 2-col mode toggles
       Column {
         width: parent.width
         spacing: Style.space(6)
@@ -465,12 +471,10 @@ BarWidget {
           font.pixelSize: Style.font.caption
         }
 
-        Row {
+        RowLayout {
           id: intervalRow
           width: parent.width
           spacing: Style.space(4)
-
-          readonly property int chipWidth: Math.floor((width - spacing * 4) / 5)
 
           Repeater {
             model: [
@@ -482,8 +486,9 @@ BarWidget {
             ]
             delegate: Button {
               required property var modelData
-              width: intervalRow.chipWidth
-              height: Style.space(28)
+              Layout.fillWidth: true
+              Layout.preferredWidth: 1
+              Layout.preferredHeight: Style.space(28)
               text: modelData.label
               foreground: Commons.Color.popups.text
               selected: !root.randomInterval && root.intervalMinutes === modelData.mins
@@ -496,16 +501,15 @@ BarWidget {
           }
         }
 
-        Row {
+        RowLayout {
           id: scheduleModeRow
           width: parent.width
           spacing: Style.space(6)
 
-          readonly property int halfWidth: Math.floor((width - spacing) / 2)
-
           Button {
-            width: scheduleModeRow.halfWidth
-            height: Style.space(28)
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: Style.space(28)
             iconText: root.randomOrder ? "󰒝" : "󰑖"
             text: root.randomOrder ? strings.t("order.random") : strings.t("order.sequential")
             foreground: Commons.Color.popups.text
@@ -516,8 +520,9 @@ BarWidget {
           }
 
           Button {
-            width: scheduleModeRow.halfWidth
-            height: Style.space(28)
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: Style.space(28)
             iconText: root.randomInterval ? "󰄬" : "󰅐"
             text: strings.t("settings.randomInterval")
             foreground: Commons.Color.popups.text
@@ -530,7 +535,7 @@ BarWidget {
         }
       }
 
-      // Sources toggles — 2x2 symmetrical grid
+      // Sources toggles — 2x2 strictly symmetrical edge-to-edge grid
       Column {
         width: parent.width
         spacing: Style.space(6)
@@ -543,19 +548,19 @@ BarWidget {
           font.pixelSize: Style.font.caption
         }
 
-        Grid {
+        GridLayout {
           id: sourceGrid
           width: parent.width
           columns: 2
           rowSpacing: Style.space(6)
           columnSpacing: Style.space(6)
 
-          readonly property int cellWidth: Math.floor((width - columnSpacing) / 2)
           readonly property int cellHeight: Style.space(28)
 
           Button {
-            width: sourceGrid.cellWidth
-            height: sourceGrid.cellHeight
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: sourceGrid.cellHeight
             text: strings.t("source.local") + (root.localCount > 0 ? " (" + Commons.I18n.formatNumber(root.localCount) + ")" : "")
             foreground: Commons.Color.popups.text
             selected: root.srcLocal
@@ -566,8 +571,9 @@ BarWidget {
           }
 
           Button {
-            width: sourceGrid.cellWidth
-            height: sourceGrid.cellHeight
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: sourceGrid.cellHeight
             text: strings.t("source.immich") + (root.immichCount > 0 ? " (" + Commons.I18n.formatNumber(root.immichCount) + ")" : "")
             foreground: Commons.Color.popups.text
             selected: root.srcImmich
@@ -578,8 +584,9 @@ BarWidget {
           }
 
           Button {
-            width: sourceGrid.cellWidth
-            height: sourceGrid.cellHeight
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: sourceGrid.cellHeight
             text: strings.t("source.wallhaven") + (root.wallhavenCount > 0 ? " (" + Commons.I18n.formatNumber(root.wallhavenCount) + ")" : "")
             foreground: Commons.Color.popups.text
             selected: root.srcWallhaven
@@ -590,8 +597,9 @@ BarWidget {
           }
 
           Button {
-            width: sourceGrid.cellWidth
-            height: sourceGrid.cellHeight
+            Layout.fillWidth: true
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: sourceGrid.cellHeight
             text: strings.t("source.bing") + (root.bingCount > 0 ? " (" + Commons.I18n.formatNumber(root.bingCount) + ")" : "")
             foreground: Commons.Color.popups.text
             selected: root.srcBing
@@ -608,17 +616,16 @@ BarWidget {
         foreground: Commons.Color.popups.text
       }
 
-      // Open standalone Gallery / Settings window — 50/50 equal width
-      Row {
+      // Open standalone Gallery / Settings window — strictly 50/50 edge-to-edge
+      RowLayout {
         id: footerRow
         width: parent.width
         spacing: Style.space(6)
 
-        readonly property int halfWidth: Math.floor((width - spacing) / 2)
-
         Button {
-          width: footerRow.halfWidth
-          height: Style.space(32)
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: Style.space(32)
           iconText: "󰋹"
           text: strings.t("action.gallery")
           foreground: Commons.Color.popups.text
@@ -628,8 +635,9 @@ BarWidget {
         }
 
         Button {
-          width: footerRow.halfWidth
-          height: Style.space(32)
+          Layout.fillWidth: true
+          Layout.preferredWidth: 1
+          Layout.preferredHeight: Style.space(32)
           iconText: "󰒓"
           text: strings.t("action.settings")
           foreground: Commons.Color.popups.text

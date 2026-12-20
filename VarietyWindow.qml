@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -958,19 +959,19 @@ Item {
                   font.pixelSize: Style.font.caption
                 }
 
-                Grid {
+                GridLayout {
                   id: detailActionGrid
                   width: parent.width
                   columns: 2
                   rowSpacing: Style.space(6)
                   columnSpacing: Style.space(6)
 
-                  readonly property int btnWidth: Math.floor((width - columnSpacing) / 2)
                   readonly property int btnHeight: Style.space(32)
 
                   Button {
-                    width: detailActionGrid.btnWidth
-                    height: detailActionGrid.btnHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: detailActionGrid.btnHeight
                     iconText: "󰄬"
                     text: strings.t("action.apply")
                     foreground: Commons.Color.popups.text
@@ -983,8 +984,9 @@ Item {
                   }
 
                   Button {
-                    width: detailActionGrid.btnWidth
-                    height: detailActionGrid.btnHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: detailActionGrid.btnHeight
                     iconText: "󰊓"
                     text: strings.t("action.fullscreen")
                     foreground: Commons.Color.popups.text
@@ -996,8 +998,9 @@ Item {
                   }
 
                   Button {
-                    width: detailActionGrid.btnWidth
-                    height: detailActionGrid.btnHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: detailActionGrid.btnHeight
                     iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
                     text: win.selectedItem && win.selectedItem.is_favorite
                       ? strings.t("action.unfavorite")
@@ -1012,8 +1015,9 @@ Item {
                   }
 
                   Button {
-                    width: detailActionGrid.btnWidth
-                    height: detailActionGrid.btnHeight
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: detailActionGrid.btnHeight
                     iconText: "󰆴"
                     text: strings.t("action.block")
                     foreground: Commons.Color.popups.text
@@ -1078,17 +1082,17 @@ Item {
                 text: strings.t("settings.activeSources")
               }
 
-              Row {
+              RowLayout {
                 id: settingsSourcesRow
                 width: parent.width
                 spacing: Style.space(8)
 
-                readonly property int btnWidth: Math.floor((width - spacing * 3) / 4)
                 readonly property int btnHeight: Style.space(32)
 
                 Button {
-                  width: settingsSourcesRow.btnWidth
-                  height: settingsSourcesRow.btnHeight
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: settingsSourcesRow.btnHeight
                   text: strings.t("source.local")
                   iconText: host && host.srcLocal ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1099,8 +1103,9 @@ Item {
                 }
 
                 Button {
-                  width: settingsSourcesRow.btnWidth
-                  height: settingsSourcesRow.btnHeight
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: settingsSourcesRow.btnHeight
                   text: strings.t("source.immich")
                   iconText: host && host.srcImmich ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1111,8 +1116,9 @@ Item {
                 }
 
                 Button {
-                  width: settingsSourcesRow.btnWidth
-                  height: settingsSourcesRow.btnHeight
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: settingsSourcesRow.btnHeight
                   text: strings.t("source.wallhaven")
                   iconText: host && host.srcWallhaven ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1123,8 +1129,9 @@ Item {
                 }
 
                 Button {
-                  width: settingsSourcesRow.btnWidth
-                  height: settingsSourcesRow.btnHeight
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: settingsSourcesRow.btnHeight
                   text: strings.t("source.bing")
                   iconText: host && host.srcBing ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1242,12 +1249,10 @@ Item {
                   }
                 }
 
-                Row {
+                RowLayout {
                   id: settingsPresetRow
                   width: parent.width
                   spacing: Style.space(6)
-
-                  readonly property int btnWidth: Math.floor((width - spacing * 4) / 5)
 
                   Repeater {
                     model: [
@@ -1259,8 +1264,9 @@ Item {
                     ]
                     delegate: Button {
                       required property var modelData
-                      width: settingsPresetRow.btnWidth
-                      height: Style.space(30)
+                      Layout.fillWidth: true
+                      Layout.preferredWidth: 1
+                      Layout.preferredHeight: Style.space(30)
                       text: modelData.label
                       foreground: Commons.Color.popups.text
                       selected: !win.draftRandomInterval && win.draftIntervalMinutes === modelData.mins
@@ -1421,15 +1427,14 @@ Item {
                 }
               }
 
-              Row {
+              RowLayout {
                 width: parent.width
                 spacing: Style.space(12)
 
-                readonly property int halfWidth: Math.floor((width - spacing) / 2)
-
                 Button {
-                  width: parent.halfWidth
-                  height: Style.space(32)
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: Style.space(32)
                   text: strings.t("settings.landscapeOnly")
                   iconText: win.draftImmichLandscapeOnly ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1440,8 +1445,9 @@ Item {
                 }
 
                 Button {
-                  width: parent.halfWidth
-                  height: Style.space(32)
+                  Layout.fillWidth: true
+                  Layout.preferredWidth: 1
+                  Layout.preferredHeight: Style.space(32)
                   text: strings.t("settings.useOriginal")
                   iconText: win.draftImmichUseOriginal ? "󰄬" : ""
                   foreground: Commons.Color.popups.text
@@ -1572,19 +1578,18 @@ Item {
                     font.pixelSize: Style.font.caption
                   }
 
-                  Row {
+                  RowLayout {
                     id: wallhavenSortRow
                     width: parent.width
                     spacing: Style.space(6)
-
-                    readonly property int btnWidth: Math.floor((width - spacing * 2) / 3)
 
                     Repeater {
                       model: ["toplist", "hot", "random"]
                       delegate: Button {
                         required property string modelData
-                        width: wallhavenSortRow.btnWidth
-                        height: Style.space(30)
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: Style.space(30)
                         text: modelData
                         foreground: Commons.Color.popups.text
                         selected: win.draftWallhavenSorting === modelData
@@ -1781,6 +1786,8 @@ Item {
           readonly property int textBtnWidth: Style.space(132)
           readonly property int btnHeight: Style.space(34)
 
+          // Symmetrical around center axis:
+          // [Prev] [Favorite] [Set Wallpaper] | [Exit Fullscreen] [Block] [Next]
           Button {
             width: bottomBarRow.iconBtnWidth
             height: bottomBarRow.btnHeight
@@ -1791,6 +1798,20 @@ Item {
             enabled: win.selectedIndex > 0
             opacity: enabled ? 1.0 : 0.4
             onClicked: win.stepSelection(-1)
+          }
+
+          Button {
+            width: bottomBarRow.iconBtnWidth
+            height: bottomBarRow.btnHeight
+            iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
+            tooltipText: win.selectedItem && win.selectedItem.is_favorite
+              ? strings.t("action.unfavorite")
+              : strings.t("action.favorite")
+            foreground: Commons.Color.popups.text
+            selected: !!(win.selectedItem && win.selectedItem.is_favorite)
+            bordered: true
+            enabled: !(host && host.busy) && !!win.selectedItem
+            onClicked: win.favoriteSelected(win.selectedItem)
           }
 
           Button {
@@ -1807,17 +1828,14 @@ Item {
           }
 
           Button {
-            width: bottomBarRow.iconBtnWidth
+            width: bottomBarRow.textBtnWidth
             height: bottomBarRow.btnHeight
-            iconText: win.selectedItem && win.selectedItem.is_favorite ? "󰋑" : "󰋕"
-            tooltipText: win.selectedItem && win.selectedItem.is_favorite
-              ? strings.t("action.unfavorite")
-              : strings.t("action.favorite")
+            iconText: "󰊔"
+            text: strings.t("action.exitFullscreen")
             foreground: Commons.Color.popups.text
-            selected: !!(win.selectedItem && win.selectedItem.is_favorite)
             bordered: true
-            enabled: !(host && host.busy) && !!win.selectedItem
-            onClicked: win.favoriteSelected(win.selectedItem)
+            fontSize: Style.font.caption
+            onClicked: win.closeFullscreen()
           }
 
           Button {
@@ -1841,17 +1859,6 @@ Item {
             enabled: win.selectedIndex >= 0 && win.selectedIndex + 1 < win.galleryItems.length
             opacity: enabled ? 1.0 : 0.4
             onClicked: win.stepSelection(1)
-          }
-
-          Button {
-            width: bottomBarRow.textBtnWidth
-            height: bottomBarRow.btnHeight
-            iconText: "󰊔"
-            text: strings.t("action.exitFullscreen")
-            foreground: Commons.Color.popups.text
-            bordered: true
-            fontSize: Style.font.caption
-            onClicked: win.closeFullscreen()
           }
         }
       }
