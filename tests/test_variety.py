@@ -67,6 +67,45 @@ class VarietyTests(unittest.TestCase):
         self.assertEqual(mod.parse_image_dimensions(gif_800), (800, 600))
         self.assertEqual(mod.validate_downloaded_image(gif_800), ".gif")
 
+    def test_existing_cached_bomb_files_are_rejected_and_evicted(self):
+        mod = load_module()
+        bomb_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + struct.pack(">I", 13)
+            + b"IHDR"
+            + struct.pack(">II", 20000, 20000)
+            + b"\x08\x02\x00\x00\x00"
+            + b"\x00" * 120
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            img_dir = root / "images"
+            thumb_dir = root / "thumbs"
+            img_dir.mkdir()
+            thumb_dir.mkdir()
+
+            item_id = "immich:legacy-bomb"
+            digest = mod.hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:24]
+            cached_img = img_dir / f"{digest}.png"
+            cached_thumb = thumb_dir / f"{digest}.png"
+            cached_img.write_bytes(bomb_png)
+            cached_thumb.write_bytes(bomb_png)
+
+            with mock.patch.object(mod, "IMAGES_CACHE_DIR", img_dir), \
+                 mock.patch.object(mod, "THUMBS_CACHE_DIR", thumb_dir):
+                self.assertEqual(mod.find_cached_file(img_dir, item_id), "")
+                self.assertEqual(mod.find_cached_file(thumb_dir, item_id), "")
+                self.assertFalse(cached_img.exists())
+                self.assertFalse(cached_thumb.exists())
+
+                # Valid cached file passes validation and is preserved
+                good_id = "immich:good-item"
+                good_digest = mod.hashlib.sha256(good_id.encode("utf-8")).hexdigest()[:24]
+                good_img = img_dir / f"{good_digest}.png"
+                good_img.write_bytes(PNG_1X1)
+                self.assertEqual(mod.find_cached_file(img_dir, good_id), str(good_img))
+                self.assertTrue(good_img.exists())
+
     def test_https_only_and_unbounded_redirect_body_protection(self):
         mod = load_module()
 

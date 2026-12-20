@@ -380,6 +380,27 @@ def validate_downloaded_image(data: bytes, max_dim=MAX_IMAGE_DIM, max_pixels=MAX
     return ext
 
 
+def validate_image_file(path: Path, max_bytes=MAX_IMAGE_BYTES, max_dim=MAX_IMAGE_DIM, max_pixels=MAX_IMAGE_PIXELS):
+    try:
+        if not path.is_file():
+            return False
+        size = path.stat().st_size
+        if size <= 0 or size > max_bytes:
+            return False
+        with path.open("rb") as handle:
+            head = handle.read(131072)
+            dims = parse_image_dimensions(head)
+            if not dims and detect_image_ext(head) == ".jpg" and size > len(head):
+                rest = handle.read(max_bytes - len(head))
+                dims = parse_image_dimensions(head + rest)
+    except OSError:
+        return False
+    if not dims:
+        return False
+    w, h = dims
+    return w <= max_dim and h <= max_dim and (w * h) <= max_pixels
+
+
 def prune_image_cache():
     if not IMAGES_CACHE_DIR.is_dir():
         return
@@ -608,15 +629,19 @@ def materialize_item(item, cfg):
         p = Path(item["path"])
         if not p.is_file():
             raise FileNotFoundError("Local wallpaper missing")
+        if not validate_image_file(p, max_bytes=MAX_IMAGE_BYTES, max_dim=MAX_IMAGE_DIM, max_pixels=MAX_IMAGE_PIXELS):
+            raise ValueError("Local wallpaper exceeds safety limit")
         return str(p)
 
     IMAGES_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached = find_cached_file(IMAGES_CACHE_DIR, item["id"])
+    if cached:
+        try:
+            Path(cached).touch()
+        except OSError:
+            pass
+        return cached
     digest = hashlib.sha256(item["id"].encode("utf-8")).hexdigest()[:24]
-    for ext in IMAGE_EXTS:
-        existing = IMAGES_CACHE_DIR / f"{digest}{ext}"
-        if existing.is_file() and existing.stat().st_size > 100:
-            existing.touch()
-            return str(existing)
 
     headers = {}
     if item["source"] == "immich":
@@ -708,14 +733,14 @@ def build_status(cfg, state, catalog):
     _, counts = collect_pool(cfg, catalog, state)
     entry = current_entry(state)
     current_path = entry.get("cached_path", "") if entry else ""
-    if current_path and not Path(current_path).is_file():
+    if current_path and not validate_image_file(Path(current_path)):
         current_path = ""
     if not current_path:
         link = Path.home() / ".local/state/omarchy/current/background"
         if link.is_symlink() or link.is_file():
             try:
                 resolved = link.resolve()
-                if resolved.is_file():
+                if validate_image_file(resolved):
                     current_path = str(resolved)
             except OSError:
                 current_path = ""
@@ -748,7 +773,7 @@ def build_status(cfg, state, catalog):
             "title": sanitize_text(current_title, 120),
             "source": sanitize_text(current_source, 24),
             "album": sanitize_text((entry or {}).get("album", ""), 60),
-            "path": current_path if (current_path and Path(current_path).is_file()) else "",
+            "path": current_path if (current_path and validate_image_file(Path(current_path))) else "",
             "is_favorite": bool(current_id and current_id in favorites),
         },
         "history": {
@@ -1035,18 +1060,27 @@ def prune_dir_cache(directory: Path, limit: int):
 def find_cached_file(directory: Path, item_id: str):
     if not directory.is_dir():
         return ""
+    if directory == THUMBS_CACHE_DIR:
+        max_bytes, max_dim, max_pixels = MAX_THUMB_BYTES, MAX_THUMB_DIM, MAX_THUMB_PIXELS
+    else:
+        max_bytes, max_dim, max_pixels = MAX_IMAGE_BYTES, MAX_IMAGE_DIM, MAX_IMAGE_PIXELS
     digest = hashlib.sha256(item_id.encode("utf-8")).hexdigest()[:24]
     for ext in IMAGE_EXTS:
         candidate = directory / f"{digest}{ext}"
-        if candidate.is_file() and candidate.stat().st_size > 100:
+        if not candidate.is_file():
+            continue
+        if candidate.stat().st_size > 0 and validate_image_file(
+            candidate, max_bytes=max_bytes, max_dim=max_dim, max_pixels=max_pixels
+        ):
             return str(candidate)
+        candidate.unlink(missing_ok=True)
     return ""
 
 
 def materialize_thumb(item, cfg):
     if item["source"] == "local":
         p = Path(item.get("path") or "")
-        return str(p) if p.is_file() else ""
+        return str(p) if validate_image_file(p) else ""
     existing = find_cached_file(THUMBS_CACHE_DIR, item["id"])
     if existing:
         return existing
@@ -1170,7 +1204,8 @@ def do_list(cfg, state, catalog, source_filter="all", query="", limit=60, offset
         if idx < start or len(rows) >= cap:
             continue
         if item["source"] == "local":
-            preview = item.get("path", "") if Path(item.get("path", "")).is_file() else ""
+            local_p = Path(item.get("path", ""))
+            preview = str(local_p) if validate_image_file(local_p) else ""
             full_path = preview
             needs_thumb = False
         else:
@@ -1238,7 +1273,7 @@ def do_preview(cfg, state, catalog, item_id):
     item = by_id.get(item_id)
     if not item:
         fav_path = state.get("favorites", {}).get(item_id)
-        if fav_path and Path(fav_path).is_file():
+        if fav_path and validate_image_file(Path(fav_path)):
             return {"ok": True, "id": item_id, "path": fav_path, "error": ""}
         return {"ok": False, "id": item_id, "path": "", "error": "Wallpaper not found"}
     try:
