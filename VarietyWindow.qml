@@ -17,10 +17,14 @@ Item {
     directory: Qt.resolvedUrl("i18n")
   }
 
+  ListModel {
+    id: galleryModel
+  }
+
   property string activeTab: "gallery" // "gallery" | "settings"
   property string sourceFilter: "all"
   property string searchText: ""
-  property var galleryItems: []
+  property int modelRevision: 0
   property int totalMatched: 0
   property bool hasMore: false
   property bool listAppending: false
@@ -59,9 +63,38 @@ Item {
   property string feedbackMsg: ""
   property bool feedbackIsError: false
 
-  readonly property var selectedItem: (selectedIndex >= 0 && selectedIndex < galleryItems.length)
-    ? galleryItems[selectedIndex]
-    : null
+  readonly property var selectedItem: {
+    var _rev = modelRevision
+    var cnt = galleryModel.count
+    if (selectedIndex < 0 || selectedIndex >= cnt) return null
+    var m = galleryModel.get(selectedIndex)
+    if (!m) return null
+    return {
+      id: m.itemId,
+      title: m.title,
+      source: m.source,
+      album: m.album,
+      preview_path: m.preview_path,
+      full_path: m.full_path,
+      needs_thumb: m.needs_thumb,
+      is_current: m.is_current,
+      is_favorite: m.is_favorite
+    }
+  }
+
+  function normalizeModelItem(raw) {
+    return {
+      itemId: String(raw.id || ""),
+      title: String(raw.title || ""),
+      source: String(raw.source || ""),
+      album: String(raw.album || ""),
+      preview_path: String(raw.preview_path || ""),
+      full_path: String(raw.full_path || ""),
+      needs_thumb: raw.needs_thumb === true,
+      is_current: raw.is_current === true,
+      is_favorite: raw.is_favorite === true
+    }
+  }
 
   readonly property bool isSingleToggleableSource: sourceFilter === "local"
     || sourceFilter === "immich"
@@ -118,8 +151,8 @@ Item {
   }
 
   function stepSelection(delta) {
-    if (galleryItems.length === 0) return
-    var next = Math.max(0, Math.min(galleryItems.length - 1, selectedIndex + delta))
+    if (galleryModel.count === 0) return
+    var next = Math.max(0, Math.min(galleryModel.count - 1, selectedIndex + delta))
     if (next !== selectedIndex) {
       selectedIndex = next
       grid.positionViewAtIndex(selectedIndex, GridView.Contain)
@@ -173,7 +206,7 @@ Item {
     listLoading = true
     listAppending = isAppend
     if (!isAppend) listError = ""
-    var offset = isAppend ? galleryItems.length : 0
+    var offset = isAppend ? galleryModel.count : 0
     var cmd = [
       "/usr/bin/python3", host.scriptPath,
       "list", "--source", sourceFilter,
@@ -214,38 +247,32 @@ Item {
 
   function applyThumbMap(thumbMap) {
     if (!thumbMap || typeof thumbMap !== "object") return
-    var updated = []
-    var changed = false
-    for (var i = 0; i < galleryItems.length; i++) {
-      var item = galleryItems[i]
-      if (thumbMap[item.id] && item.preview_path !== thumbMap[item.id]) {
-        updated.push(Object.assign({}, item, { preview_path: thumbMap[item.id], needs_thumb: false }))
-        changed = true
-      } else {
-        updated.push(item)
+    var selChanged = false
+    for (var i = 0; i < galleryModel.count; i++) {
+      var item = galleryModel.get(i)
+      var nextPath = thumbMap[item.itemId]
+      if (nextPath && item.preview_path !== nextPath) {
+        galleryModel.setProperty(i, "preview_path", String(nextPath))
+        galleryModel.setProperty(i, "needs_thumb", false)
+        if (i === selectedIndex) selChanged = true
       }
     }
-    if (changed) galleryItems = updated
+    if (selChanged) modelRevision++
   }
 
   function updateItemFullPath(itemId, path) {
     if (!itemId || !path) return
-    var updated = []
-    var changed = false
-    for (var i = 0; i < galleryItems.length; i++) {
-      var item = galleryItems[i]
-      if (item.id === itemId && item.full_path !== path) {
-        updated.push(Object.assign({}, item, {
-          full_path: path,
-          preview_path: item.preview_path || path,
-          needs_thumb: false
-        }))
-        changed = true
-      } else {
-        updated.push(item)
+    var selChanged = false
+    for (var i = 0; i < galleryModel.count; i++) {
+      var item = galleryModel.get(i)
+      if (item.itemId === itemId && item.full_path !== path) {
+        galleryModel.setProperty(i, "full_path", String(path))
+        if (!item.preview_path) galleryModel.setProperty(i, "preview_path", String(path))
+        galleryModel.setProperty(i, "needs_thumb", false)
+        if (i === selectedIndex) selChanged = true
       }
     }
-    if (changed) galleryItems = updated
+    if (selChanged) modelRevision++
   }
 
   function formatIntervalLabel(mins) {
@@ -305,26 +332,61 @@ Item {
 
   function applySelected(item) {
     if (!host || !item) return
-    host.runAction(["select", item.id], "", function() {
-      if (win.shown) win.fetchGallery(false)
+    var targetId = item.id
+    host.runAction(["select", targetId], "", function() {
+      if (!win.shown) return
+      for (var i = 0; i < galleryModel.count; i++) {
+        var row = galleryModel.get(i)
+        var isCur = row.itemId === targetId
+        if (row.is_current !== isCur) galleryModel.setProperty(i, "is_current", isCur)
+      }
+      win.modelRevision++
     })
   }
 
   function favoriteSelected(item) {
     if (!host || !item) return
-    host.runAction(["favorite-item", item.id], "", function() {
-      if (win.shown) win.fetchGallery(false)
+    var targetId = item.id
+    host.runAction(["favorite-item", targetId], "", function() {
+      if (!win.shown) return
+      for (var i = 0; i < galleryModel.count; i++) {
+        var row = galleryModel.get(i)
+        if (row.itemId === targetId) {
+          var nextFav = !row.is_favorite
+          if (win.sourceFilter === "favorites" && !nextFav) {
+            galleryModel.remove(i)
+            win.totalMatched = Math.max(0, win.totalMatched - 1)
+            if (win.selectedIndex >= galleryModel.count) {
+              win.selectedIndex = galleryModel.count - 1
+            }
+          } else {
+            galleryModel.setProperty(i, "is_favorite", nextFav)
+          }
+          win.modelRevision++
+          break
+        }
+      }
     })
   }
 
   function blockSelected(item) {
     if (!host || !item) return
-    host.runAction(["block-item", item.id], "", function() {
-      if (win.shown) {
-        win.fetchGallery(false)
-        if (win.fullscreenOpen && win.selectedItem) {
-          win.requestFullPreview(win.selectedItem)
+    var targetId = item.id
+    host.runAction(["block-item", targetId], "", function() {
+      if (!win.shown) return
+      for (var i = 0; i < galleryModel.count; i++) {
+        if (galleryModel.get(i).itemId === targetId) {
+          galleryModel.remove(i)
+          win.totalMatched = Math.max(0, win.totalMatched - 1)
+          if (win.selectedIndex >= galleryModel.count) {
+            win.selectedIndex = galleryModel.count - 1
+          }
+          win.modelRevision++
+          break
         }
+      }
+      if (win.fullscreenOpen && win.selectedItem) {
+        win.requestFullPreview(win.selectedItem)
       }
     })
   }
@@ -348,27 +410,40 @@ Item {
           if (parsed && Array.isArray(parsed.items)) {
             var isAppend = win.listAppending
             var prevId = win.selectedItem ? win.selectedItem.id : ""
-            if (isAppend) {
-              win.galleryItems = win.galleryItems.concat(parsed.items)
-            } else {
-              win.galleryItems = parsed.items
+            if (!isAppend) {
+              galleryModel.clear()
             }
-            win.totalMatched = Number(parsed.total) || win.galleryItems.length
+            var existingIds = {}
+            if (isAppend) {
+              for (var e = 0; e < galleryModel.count; e++) {
+                existingIds[galleryModel.get(e).itemId] = true
+              }
+            }
+            for (var k = 0; k < parsed.items.length; k++) {
+              var rawItem = parsed.items[k]
+              var rid = String(rawItem.id || "")
+              if (!rid || existingIds[rid]) continue
+              existingIds[rid] = true
+              galleryModel.append(win.normalizeModelItem(rawItem))
+            }
+            win.totalMatched = Number(parsed.total) || galleryModel.count
             win.hasMore = parsed.has_more === true
             win.filterSourceEnabled = parsed.source_enabled !== false
             win.listError = parsed.error ? String(parsed.error) : ""
             if (!isAppend) {
               var nextIdx = 0
               if (prevId) {
-                for (var i = 0; i < win.galleryItems.length; i++) {
-                  if (win.galleryItems[i].id === prevId) {
+                for (var i = 0; i < galleryModel.count; i++) {
+                  if (galleryModel.get(i).itemId === prevId) {
                     nextIdx = i
                     break
                   }
                 }
               }
-              win.selectedIndex = win.galleryItems.length > 0 ? nextIdx : -1
+              win.selectedIndex = galleryModel.count > 0 ? nextIdx : -1
+              grid.contentY = 0
             }
+            win.modelRevision++
             win.enqueueMissingThumbs(parsed.items, isAppend)
             if (win.fullscreenOpen && win.selectedItem) {
               win.requestFullPreview(win.selectedItem)
@@ -662,7 +737,7 @@ Item {
                   ? strings.t("status.busy")
                   : (win.hasMore
                     ? strings.t("gallery.countPartial")
-                        .arg(Commons.I18n.formatNumber(win.galleryItems.length))
+                        .arg(Commons.I18n.formatNumber(galleryModel.count))
                         .arg(Commons.I18n.formatNumber(win.totalMatched))
                     : strings.t("gallery.count").arg(Commons.I18n.formatNumber(win.totalMatched)))
                 color: Qt.darker(Commons.Color.popups.text, 1.35)
@@ -688,12 +763,13 @@ Item {
                 id: grid
                 anchors.fill: parent
                 clip: true
-                model: win.galleryItems
+                model: galleryModel
                 cellWidth: Math.floor(width / 3)
                 cellHeight: Math.round(cellWidth * 0.68)
                 boundsBehavior: Flickable.StopAtBounds
                 onContentYChanged: {
-                  if (win.hasMore && !win.listLoading && contentHeight > 0
+                  if (win.hasMore && !win.listLoading && galleryModel.count > 0
+                      && contentHeight > height
                       && (contentY + height >= contentHeight - cellHeight * 1.5)) {
                     win.fetchGallery(false, true)
                   }
@@ -708,7 +784,7 @@ Item {
                     text: win.listAppending
                       ? strings.t("status.busy")
                       : strings.t("gallery.loadMore")
-                          .arg(Commons.I18n.formatNumber(win.galleryItems.length))
+                          .arg(Commons.I18n.formatNumber(galleryModel.count))
                           .arg(Commons.I18n.formatNumber(win.totalMatched))
                     foreground: Commons.Color.popups.text
                     bordered: true
@@ -719,8 +795,15 @@ Item {
                 }
 
                 delegate: Item {
-                  required property var modelData
                   required property int index
+                  required property string itemId
+                  required property string title
+                  required property string source
+                  required property string album
+                  required property string preview_path
+                  required property string full_path
+                  required property bool is_current
+                  required property bool is_favorite
                   width: grid.cellWidth
                   height: grid.cellHeight
 
@@ -742,7 +825,7 @@ Item {
                       anchors.fill: parent
                       anchors.margins: Style.space(2)
                       crop: true
-                      url: win.shown && modelData.preview_path ? ("file://" + modelData.preview_path) : ""
+                      url: win.shown && preview_path !== "" ? ("file://" + preview_path) : ""
                       visible: String(url) !== ""
                     }
 
@@ -771,7 +854,7 @@ Item {
                         anchors.rightMargin: Style.space(6)
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
-                        text: modelData.title || ""
+                        text: title
                         color: "#ffffff"
                         font.family: Style.font.family
                         font.pixelSize: Style.font.caption
@@ -785,7 +868,7 @@ Item {
                       spacing: Style.space(4)
 
                       Rectangle {
-                        visible: modelData.is_current === true
+                        visible: is_current === true
                         width: activeTxt.implicitWidth + Style.space(8)
                         height: Style.space(18)
                         radius: Style.space(4)
@@ -804,7 +887,7 @@ Item {
                       }
 
                       Rectangle {
-                        visible: modelData.is_favorite === true
+                        visible: is_favorite === true
                         width: Style.space(20)
                         height: Style.space(18)
                         radius: Style.space(4)
@@ -832,7 +915,16 @@ Item {
                       }
                       onDoubleClicked: {
                         win.selectedIndex = index
-                        win.applySelected(modelData)
+                        win.applySelected({
+                          id: itemId,
+                          title: title,
+                          source: source,
+                          album: album,
+                          preview_path: preview_path,
+                          full_path: full_path,
+                          is_current: is_current,
+                          is_favorite: is_favorite
+                        })
                       }
                     }
                   }
@@ -842,7 +934,7 @@ Item {
               Text {
                 textFormat: Text.PlainText
                 anchors.centerIn: parent
-                visible: win.listLoading && win.galleryItems.length === 0
+                visible: win.listLoading && galleryModel.count === 0
                 text: strings.t("gallery.loading")
                 color: Qt.darker(Commons.Color.popups.text, 1.35)
                 font.family: Style.font.family
@@ -852,7 +944,7 @@ Item {
               Text {
                 textFormat: Text.PlainText
                 anchors.centerIn: parent
-                visible: !win.listLoading && win.galleryItems.length === 0
+                visible: !win.listLoading && galleryModel.count === 0
                 text: win.listError !== "" ? win.listError : strings.t("gallery.empty")
                 color: win.listError !== "" ? Commons.Color.urgent : Qt.darker(Commons.Color.popups.text, 1.35)
                 font.family: Style.font.family
@@ -1878,7 +1970,7 @@ Item {
 
           Text {
             textFormat: Text.PlainText
-            text: (win.selectedIndex + 1) + " / " + win.galleryItems.length
+            text: (win.selectedIndex + 1) + " / " + galleryModel.count
             color: Qt.darker(Commons.Color.popups.text, 1.3)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
@@ -1989,7 +2081,7 @@ Item {
             tooltipText: strings.t("action.next")
             foreground: Commons.Color.popups.text
             bordered: true
-            enabled: win.selectedIndex >= 0 && win.selectedIndex + 1 < win.galleryItems.length
+            enabled: win.selectedIndex >= 0 && win.selectedIndex + 1 < galleryModel.count
             opacity: enabled ? 1.0 : 0.4
             onClicked: win.stepSelection(1)
           }
