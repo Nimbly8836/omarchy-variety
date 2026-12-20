@@ -161,7 +161,7 @@ BarWidget {
     onStatusChanged: {
       if (status === Loader.Error) {
         root.lastError = "Failed to load VarietyWindow.qml"
-        root.windowRequested = false
+        Qt.callLater(function() { root.windowRequested = false })
       }
     }
   }
