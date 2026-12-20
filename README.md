@@ -4,7 +4,7 @@ A **Variety-inspired** multi-source wallpaper rotator, gallery browser, and full
 
 一款面向 [Omarchy](https://omarchy.org) 桌面的 **Variety 风格**多图源壁纸插件：支持快捷轮换、图库缩略图浏览、全屏高清预览与图形化配置。
 
-![Omarchy Variety Demo](screenshots/demo.gif)
+![Omarchy Variety Demo](preview.gif)
 
 ## Features / 功能特性
 
@@ -24,6 +24,11 @@ A **Variety-inspired** multi-source wallpaper rotator, gallery browser, and full
   - Applies wallpapers via `omarchy-theme-bg-set`, follows Omarchy themes and languages (`en`, `zh-CN`).
   - Blocking a wallpaper only adds it to the local blocklist — original local files and remote Immich assets are never deleted.
 
+## Dependencies / 依赖
+
+- **Omarchy** desktop shell (`omarchy-shell` / Quickshell, `omarchy-theme-bg-set`)
+- **Python 3** (`/usr/bin/python3`, standard library only — no third-party Python packages or elevated privileges required)
+
 ## Install / 安装
 
 ```bash
@@ -33,7 +38,20 @@ omarchy plugin add https://github.com/Nimbly8836/omarchy-variety.git --enable
 If updating an already-loaded copy, restart the shell so QML picks up fresh components:
 
 ```bash
+omarchy plugin update wallflow.wallpaper --yes
 omarchy restart shell
+```
+
+## Uninstall / 卸载
+
+```bash
+omarchy plugin remove wallflow.wallpaper
+```
+
+Optionally remove saved configuration, state, and image cache (favorites under `~/Pictures/Wallpapers/Favorites/` are left untouched):
+
+```bash
+rm -rf ~/.config/omarchy-variety ~/.local/state/omarchy-variety ~/.cache/omarchy-variety
 ```
 
 ## Optional Hyprland Keybinding / 可选快捷键
@@ -41,7 +59,7 @@ omarchy restart shell
 Add to `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + ALT + W", "Next wallpaper", "/usr/bin/python3 ~/.config/omarchy/plugins/Nimbly8836.variety/scripts/variety.py next")
+o.bind("SUPER + ALT + W", "Next wallpaper", "/usr/bin/python3 ~/.config/omarchy/plugins/wallflow.wallpaper/scripts/variety.py next")
 ```
 
 ## Data Paths / 数据目录

@@ -6,7 +6,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "Nimbly8836.variety"
+  moduleName: "wallflow.wallpaper"
 
   property bool popupOpen: false
   property bool windowRequested: false
@@ -215,8 +215,8 @@ BarWidget {
     onTriggered: root.runAction(["tick"])
   }
 
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  implicitWidth: root.vertical ? (root.barSize || button.implicitWidth) : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : (root.barSize || button.implicitHeight)
 
   WidgetButton {
     id: button

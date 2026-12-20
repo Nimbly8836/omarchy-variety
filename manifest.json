@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "Nimbly8836.variety",
+  "id": "wallflow.wallpaper",
   "name": "Variety Wallpaper",
   "version": "1.0.0",
   "author": "Nimbly8836",
+  "license": "MIT",
   "description": "Variety-style multi-source wallpaper rotator (Local, Immich, Wallhaven, Bing) for Omarchy",
   "kinds": [
     "bar-widget"
