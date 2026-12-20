@@ -42,10 +42,13 @@ MAX_HISTORY = 100
 MAX_CACHED_IMAGES = 60
 MAX_CACHED_THUMBS = 600
 CATALOG_TTL_SECONDS = 6 * 3600
+RANDOM_INTERVAL_MIN = 5
+RANDOM_INTERVAL_MAX = 60
 
 DEFAULT_CONFIG = {
     "paused": False,
     "interval_minutes": 30,
+    "random_interval": False,
     "random_order": True,
     "favorites_dir": str(Path.home() / "Pictures/Wallpapers/Favorites"),
     "sources": {
@@ -86,6 +89,7 @@ DEFAULT_STATE = {
     "blocked": [],
     "favorites": {},
     "next_switch_at": 0,
+    "active_interval_minutes": 30,
     "last_error": "",
 }
 
@@ -585,7 +589,11 @@ def current_entry(state):
 
 
 def schedule_next(cfg, state):
-    interval = max(1, min(1440, int(cfg.get("interval_minutes", 30))))
+    if cfg.get("random_interval"):
+        interval = random.randint(RANDOM_INTERVAL_MIN, RANDOM_INTERVAL_MAX)
+    else:
+        interval = max(1, min(1440, int(cfg.get("interval_minutes", 30))))
+    state["active_interval_minutes"] = interval
     state["next_switch_at"] = int(time.time()) + interval * 60
 
 
@@ -624,6 +632,8 @@ def build_status(cfg, state, catalog):
         "ok": True,
         "paused": bool(cfg.get("paused", False)),
         "interval_minutes": int(cfg.get("interval_minutes", 30)),
+        "random_interval": bool(cfg.get("random_interval", False)),
+        "active_interval_minutes": int(state.get("active_interval_minutes") or cfg.get("interval_minutes", 30)),
         "random_order": bool(cfg.get("random_order", True)),
         "next_switch_at": int(state.get("next_switch_at", 0)),
         "current": {
@@ -839,6 +849,21 @@ def do_save_settings(cfg, state, catalog, no_refresh=False):
     local = cfg["sources"]["local"]
     wh = cfg["sources"]["wallhaven"]
 
+    schedule_changed = False
+    if "interval_minutes" in payload:
+        try:
+            minutes = max(1, min(1440, int(payload["interval_minutes"])))
+        except (TypeError, ValueError):
+            minutes = int(cfg.get("interval_minutes", 30))
+        if minutes != int(cfg.get("interval_minutes", 30)):
+            cfg["interval_minutes"] = minutes
+            schedule_changed = True
+    if "random_interval" in payload:
+        rand_iv = bool(payload["random_interval"])
+        if rand_iv != bool(cfg.get("random_interval", False)):
+            cfg["random_interval"] = rand_iv
+            schedule_changed = True
+
     if "immich_url" in payload:
         url = str(payload["immich_url"] or "").strip().rstrip("/")
         if url:
@@ -879,6 +904,8 @@ def do_save_settings(cfg, state, catalog, no_refresh=False):
             write_immich_key(new_key)
 
     save_config(cfg)
+    if schedule_changed:
+        schedule_next(cfg, state)
     err = "" if no_refresh else refresh_catalogs(cfg, catalog, force=True)
     state["last_error"] = err
     save_state(state)
@@ -1225,6 +1252,7 @@ def main():
     sub.add_parser("tick")
     sub.add_parser("toggle-pause")
     sub.add_parser("toggle-order")
+    sub.add_parser("toggle-random-interval")
     sub.add_parser("favorite")
     sub.add_parser("trash")
     sub.add_parser("refresh")
@@ -1296,9 +1324,16 @@ def main():
             cfg["random_order"] = not bool(cfg.get("random_order", True))
             save_config(cfg)
             result = build_status(cfg, state, catalog)
+        elif args.cmd == "toggle-random-interval":
+            cfg["random_interval"] = not bool(cfg.get("random_interval", False))
+            save_config(cfg)
+            schedule_next(cfg, state)
+            save_state(state)
+            result = build_status(cfg, state, catalog)
         elif args.cmd == "set-interval":
             minutes = max(1, min(1440, args.minutes))
             cfg["interval_minutes"] = minutes
+            cfg["random_interval"] = False
             save_config(cfg)
             schedule_next(cfg, state)
             save_state(state)

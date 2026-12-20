@@ -38,6 +38,10 @@ Item {
   property string fullscreenPath: ""
 
   // Settings draft fields
+  property int draftIntervalMinutes: 30
+  property bool draftRandomInterval: false
+  property bool intervalInputOpen: false
+  property string intervalInputText: "30"
   property string draftImmichUrl: ""
   property string draftImmichKey: ""
   property bool draftClearKey: false
@@ -125,6 +129,10 @@ Item {
 
   function loadDraftFromHost() {
     if (!host) return
+    draftIntervalMinutes = host.intervalMinutes > 0 ? host.intervalMinutes : 30
+    draftRandomInterval = host.randomInterval === true
+    intervalInputOpen = false
+    intervalInputText = String(draftIntervalMinutes)
     draftImmichUrl = host.cfgImmichUrl || ""
     draftImmichKey = ""
     draftClearKey = false
@@ -223,9 +231,28 @@ Item {
     if (changed) galleryItems = updated
   }
 
+  function formatIntervalLabel(mins) {
+    var m = Math.max(1, Math.round(Number(mins) || 30))
+    if (m >= 60 && m % 60 === 0) return String(m / 60) + "h"
+    if (m > 60) return String(Math.floor(m / 60)) + "h " + String(m % 60) + "m"
+    return String(m) + "m"
+  }
+
+  function commitCustomInterval() {
+    var parsed = parseInt(String(intervalInputText || "").trim(), 10)
+    if (!isNaN(parsed) && parsed >= 1) {
+      draftIntervalMinutes = Math.max(1, Math.min(1440, parsed))
+    }
+    intervalInputText = String(draftIntervalMinutes)
+    intervalInputOpen = false
+  }
+
   function saveSettings() {
     if (!host) return
+    if (intervalInputOpen) commitCustomInterval()
     var payload = {
+      interval_minutes: draftIntervalMinutes,
+      random_interval: draftRandomInterval,
       immich_url: draftImmichUrl,
       immich_albums: draftImmichAlbums,
       immich_shared_links: draftImmichShares,
@@ -412,7 +439,8 @@ Item {
       anchors.fill: parent
       focus: true
       Keys.onEscapePressed: {
-        if (win.fullscreenOpen) win.closeFullscreen()
+        if (win.intervalInputOpen) win.intervalInputOpen = false
+        else if (win.fullscreenOpen) win.closeFullscreen()
         else win.dismiss()
       }
       Keys.onPressed: function(event) {
@@ -1104,6 +1132,149 @@ Item {
                   bordered: true
                   fontSize: Style.font.caption
                   onClicked: if (host) host.runAction(["toggle-source", "bing"])
+                }
+              }
+
+              PanelSeparator {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+              }
+
+              // --- Rotation Interval (Slider + Hidden Custom Input + Presets + Random) ---
+              PanelSectionHeader {
+                width: parent.width
+                foreground: Commons.Color.popups.text
+                text: strings.t("settings.interval")
+              }
+
+              Column {
+                width: parent.width
+                spacing: Style.space(8)
+
+                Row {
+                  id: intervalControlRow
+                  width: parent.width
+                  spacing: Style.space(8)
+
+                  readonly property int valueWidth: Style.space(96)
+                  readonly property int randomWidth: Style.space(128)
+                  readonly property int rowHeight: Style.space(30)
+
+                  PanelSlider {
+                    id: intervalSlider
+                    width: Math.max(Style.space(120), parent.width - intervalControlRow.valueWidth - intervalControlRow.randomWidth - intervalControlRow.spacing * 2)
+                    height: intervalControlRow.rowHeight
+                    anchors.verticalCenter: parent.verticalCenter
+                    minimum: 1
+                    maximum: 180
+                    step: 1
+                    integer: true
+                    value: Math.max(1, Math.min(180, win.draftIntervalMinutes))
+                    trackColor: Style.normalFillFor(Commons.Color.popups.text, Commons.Color.accent)
+                    fillColor: Commons.Color.accent
+                    knobColor: Commons.Color.popups.text
+                    enabled: !win.draftRandomInterval
+                    opacity: enabled ? 1.0 : 0.35
+                    onMoved: function(v) {
+                      win.draftIntervalMinutes = Math.max(1, Math.round(v))
+                      win.intervalInputText = String(win.draftIntervalMinutes)
+                    }
+                    onReleased: function(v) {
+                      win.draftIntervalMinutes = Math.max(1, Math.round(v))
+                      win.intervalInputText = String(win.draftIntervalMinutes)
+                    }
+                  }
+
+                  Item {
+                    width: intervalControlRow.valueWidth
+                    height: intervalControlRow.rowHeight
+
+                    Button {
+                      anchors.fill: parent
+                      visible: !win.intervalInputOpen || win.draftRandomInterval
+                      iconText: "󰏫"
+                      text: win.formatIntervalLabel(win.draftIntervalMinutes)
+                      tooltipText: strings.t("settings.customIntervalHint")
+                      foreground: Commons.Color.popups.text
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !win.draftRandomInterval
+                      opacity: enabled ? 1.0 : 0.35
+                      onClicked: {
+                        win.intervalInputText = String(win.draftIntervalMinutes)
+                        win.intervalInputOpen = true
+                        Qt.callLater(function() {
+                          customIntervalField.forceActiveFocus()
+                          customIntervalField.selectAll()
+                        })
+                      }
+                    }
+
+                    TextField {
+                      id: customIntervalField
+                      anchors.fill: parent
+                      visible: win.intervalInputOpen && !win.draftRandomInterval
+                      foreground: Commons.Color.popups.text
+                      text: win.intervalInputText
+                      placeholderText: "1-1440"
+                      inputMethodHints: Qt.ImhDigitsOnly
+                      onTextEdited: win.intervalInputText = text.replace(/[^0-9]/g, "")
+                      onAccepted: win.commitCustomInterval()
+                      onActiveFocusChanged: {
+                        if (!activeFocus && win.intervalInputOpen) win.commitCustomInterval()
+                      }
+                    }
+                  }
+
+                  Button {
+                    width: intervalControlRow.randomWidth
+                    height: intervalControlRow.rowHeight
+                    iconText: win.draftRandomInterval ? "󰄬" : "󰅐"
+                    text: strings.t("settings.randomInterval")
+                    foreground: Commons.Color.popups.text
+                    selected: win.draftRandomInterval
+                    bordered: true
+                    fontSize: Style.font.caption
+                    onClicked: {
+                      win.draftRandomInterval = !win.draftRandomInterval
+                      if (win.draftRandomInterval) win.intervalInputOpen = false
+                    }
+                  }
+                }
+
+                Row {
+                  id: settingsPresetRow
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  readonly property int btnWidth: Math.floor((width - spacing * 4) / 5)
+
+                  Repeater {
+                    model: [
+                      { mins: 5, label: "5m" },
+                      { mins: 15, label: "15m" },
+                      { mins: 30, label: "30m" },
+                      { mins: 60, label: "1h" },
+                      { mins: 180, label: "3h" }
+                    ]
+                    delegate: Button {
+                      required property var modelData
+                      width: settingsPresetRow.btnWidth
+                      height: Style.space(30)
+                      text: modelData.label
+                      foreground: Commons.Color.popups.text
+                      selected: !win.draftRandomInterval && win.draftIntervalMinutes === modelData.mins
+                      bordered: true
+                      fontSize: Style.font.caption
+                      enabled: !win.draftRandomInterval
+                      opacity: enabled ? 1.0 : 0.35
+                      onClicked: {
+                        win.draftIntervalMinutes = modelData.mins
+                        win.intervalInputText = String(modelData.mins)
+                        win.intervalInputOpen = false
+                      }
+                    }
+                  }
                 }
               }
 

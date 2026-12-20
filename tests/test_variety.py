@@ -113,10 +113,18 @@ class VarietyTests(unittest.TestCase):
 
             s7 = run_cli("set-interval", "60")
             self.assertEqual(s7["interval_minutes"], 60)
+            self.assertFalse(s7["random_interval"])
+
+            s7b = run_cli("toggle-random-interval")
+            self.assertTrue(s7b["random_interval"])
+            self.assertGreaterEqual(s7b["active_interval_minutes"], 5)
+            self.assertLessEqual(s7b["active_interval_minutes"], 60)
 
             s8 = run_cli(
                 "save-settings",
                 stdin_text=json.dumps({
+                    "interval_minutes": 45,
+                    "random_interval": False,
                     "immich_url": "https://immich.example.com/",
                     "immich_api_key": "test-secret-key-xyz",
                     "immich_albums": "Wallpaper, Landscapes",
@@ -124,6 +132,8 @@ class VarietyTests(unittest.TestCase):
                     "wallhaven_sorting": "hot",
                 }) + "\n",
             )
+            self.assertEqual(s8["interval_minutes"], 45)
+            self.assertFalse(s8["random_interval"])
             self.assertTrue(s8["has_immich_api_key"])
             self.assertNotIn("test-secret-key-xyz", json.dumps(s8))
             self.assertEqual(s8["config"]["immich_url"], "https://immich.example.com")

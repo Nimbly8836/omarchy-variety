@@ -19,6 +19,7 @@ BarWidget {
   property bool hasImmichKey: false
   property bool hasImmichApiKey: false
   property int intervalMinutes: 30
+  property bool randomInterval: false
   property int blockedCount: 0
   property string currentTitle: ""
   property string currentSource: ""
@@ -82,6 +83,7 @@ BarWidget {
     if (!data || typeof data !== "object") return
     root.paused = data.paused === true
     root.randomOrder = data.random_order !== false
+    root.randomInterval = data.random_interval === true
     if (typeof data.interval_minutes === "number" && data.interval_minutes > 0) {
       root.intervalMinutes = Math.round(data.interval_minutes)
     }
@@ -227,7 +229,9 @@ BarWidget {
     tooltipText: strings.t("tooltip").arg(
       root.paused
         ? strings.t("status.paused")
-        : strings.t("status.running").arg(Commons.I18n.formatNumber(root.intervalMinutes))
+        : (root.randomInterval
+          ? strings.t("status.randomInterval")
+          : strings.t("status.running").arg(Commons.I18n.formatNumber(root.intervalMinutes)))
     )
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
@@ -283,7 +287,9 @@ BarWidget {
               ? strings.t("status.busy")
               : (root.paused
                 ? strings.t("status.paused")
-                : strings.t("status.running").arg(Commons.I18n.formatNumber(root.intervalMinutes)))
+                : (root.randomInterval
+                  ? strings.t("status.randomInterval")
+                  : strings.t("status.running").arg(Commons.I18n.formatNumber(root.intervalMinutes))))
             color: Qt.darker(Commons.Color.popups.text, 1.35)
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
@@ -480,25 +486,47 @@ BarWidget {
               height: Style.space(28)
               text: modelData.label
               foreground: Commons.Color.popups.text
-              selected: root.intervalMinutes === modelData.mins
+              selected: !root.randomInterval && root.intervalMinutes === modelData.mins
               bordered: true
               fontSize: Style.font.caption
-              enabled: !root.busy
+              enabled: !root.busy && !root.randomInterval
+              opacity: enabled ? 1.0 : 0.4
               onClicked: root.runAction(["set-interval", String(modelData.mins)])
             }
           }
         }
 
-        Button {
+        Row {
+          id: scheduleModeRow
           width: parent.width
-          height: Style.space(28)
-          iconText: root.randomOrder ? "󰒝" : "󰑖"
-          text: root.randomOrder ? strings.t("order.random") : strings.t("order.sequential")
-          foreground: Commons.Color.popups.text
-          bordered: true
-          fontSize: Style.font.caption
-          enabled: !root.busy
-          onClicked: root.runAction(["toggle-order"])
+          spacing: Style.space(6)
+
+          readonly property int halfWidth: Math.floor((width - spacing) / 2)
+
+          Button {
+            width: scheduleModeRow.halfWidth
+            height: Style.space(28)
+            iconText: root.randomOrder ? "󰒝" : "󰑖"
+            text: root.randomOrder ? strings.t("order.random") : strings.t("order.sequential")
+            foreground: Commons.Color.popups.text
+            bordered: true
+            fontSize: Style.font.caption
+            enabled: !root.busy
+            onClicked: root.runAction(["toggle-order"])
+          }
+
+          Button {
+            width: scheduleModeRow.halfWidth
+            height: Style.space(28)
+            iconText: root.randomInterval ? "󰄬" : "󰅐"
+            text: strings.t("settings.randomInterval")
+            foreground: Commons.Color.popups.text
+            selected: root.randomInterval
+            bordered: true
+            fontSize: Style.font.caption
+            enabled: !root.busy
+            onClicked: root.runAction(["toggle-random-interval"])
+          }
         }
       }
 
