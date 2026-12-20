@@ -77,8 +77,24 @@ Item {
     shown = true
     if (activeTab === "gallery") {
       Qt.callLater(function() { fetchGallery(false) })
+      Qt.callLater(function() { keyScope.forceActiveFocus() })
+    } else {
+      Qt.callLater(function() { settingsKeyScope.forceActiveFocus() })
     }
-    Qt.callLater(function() { keyScope.forceActiveFocus() })
+  }
+
+  function switchTab(tabName) {
+    if (tabName === "settings") {
+      loadDraftFromHost()
+      feedbackMsg = ""
+      activeTab = "settings"
+      Qt.callLater(function() { settingsKeyScope.forceActiveFocus() })
+    } else {
+      intervalInputOpen = false
+      activeTab = "gallery"
+      fetchGallery(false)
+      Qt.callLater(function() { keyScope.forceActiveFocus() })
+    }
   }
 
   function dismiss() {
@@ -420,19 +436,20 @@ Item {
     onExited: win.fullLoading = false
   }
 
-  // ==================== MAIN DRAGGABLE WINDOW ====================
-  // Real XDG toplevel FloatingWindow so Hyprland Super + drag/resize/close work natively.
+  // ==================== GALLERY WINDOW (NORMAL FLOATING WINDOW) ====================
+  // Real XDG toplevel window so Hyprland treats Gallery like a regular window
+  // (tile/float, Super+drag/resize/close).
   FloatingWindow {
-    id: mainWin
+    id: galleryWin
     title: strings.t("title")
     color: Commons.Color.popups.background
     implicitWidth: Math.round(Style.space(980))
     implicitHeight: Math.round(Style.space(660))
     minimumSize: Qt.size(Math.round(Style.space(780)), Math.round(Style.space(520)))
-    visible: win.shown
+    visible: win.shown && win.activeTab === "gallery"
 
     onVisibleChanged: {
-      if (!visible && win.shown) win.dismiss()
+      if (!visible && win.shown && win.activeTab === "gallery") win.dismiss()
     }
 
     FocusScope {
@@ -440,12 +457,10 @@ Item {
       anchors.fill: parent
       focus: true
       Keys.onEscapePressed: {
-        if (win.intervalInputOpen) win.intervalInputOpen = false
-        else if (win.fullscreenOpen) win.closeFullscreen()
+        if (win.fullscreenOpen) win.closeFullscreen()
         else win.dismiss()
       }
       Keys.onPressed: function(event) {
-        if (win.activeTab !== "gallery") return
         if (searchField.activeFocus) return
         if (event.key === Qt.Key_Left) {
           win.stepSelection(-1)
@@ -508,12 +523,9 @@ Item {
                 iconText: "󰋹"
                 text: strings.t("tab.gallery")
                 foreground: Commons.Color.popups.text
-                selected: win.activeTab === "gallery"
+                selected: true
                 bordered: true
-                onClicked: {
-                  win.activeTab = "gallery"
-                  win.fetchGallery(false)
-                }
+                onClicked: win.switchTab("gallery")
               }
 
               Button {
@@ -522,13 +534,9 @@ Item {
                 iconText: "󰒓"
                 text: strings.t("tab.settings")
                 foreground: Commons.Color.popups.text
-                selected: win.activeTab === "settings"
+                selected: false
                 bordered: true
-                onClicked: {
-                  win.loadDraftFromHost()
-                  win.feedbackMsg = ""
-                  win.activeTab = "settings"
-                }
+                onClicked: win.switchTab("settings")
               }
             }
 
@@ -546,13 +554,7 @@ Item {
                 bordered: true
                 enabled: !(host && host.busy) && !win.listLoading
                 opacity: enabled ? 1.0 : 0.45
-                onClicked: {
-                  if (win.activeTab === "gallery") {
-                    win.fetchGallery(true)
-                  } else if (host) {
-                    host.runAction(["refresh"], "", function() { win.fetchGallery(false) })
-                  }
-                }
+                onClicked: win.fetchGallery(true)
               }
 
               Button {
@@ -1053,13 +1055,143 @@ Item {
             }
           }
         }
+        }
+      }
+    }
+  }
 
-        // ================= TAB 2: SETTINGS EDITOR =================
+  // ==================== SETTINGS OVERLAY (CENTERED MODAL) ====================
+  // Centered modal overlay matching Omarchy's native settings dialogs.
+  OverlayWindow {
+    id: settingsWin
+    shown: win.shown && win.activeTab === "settings"
+
+    Rectangle {
+      anchors.fill: parent
+      color: Qt.rgba(0, 0, 0, 0.45)
+
+      MouseArea {
+        anchors.fill: parent
+        onClicked: win.dismiss()
+      }
+    }
+
+    FocusScope {
+      id: settingsKeyScope
+      anchors.fill: parent
+      focus: true
+      Keys.onEscapePressed: {
+        if (win.intervalInputOpen) win.intervalInputOpen = false
+        else win.dismiss()
+      }
+
+      BorderSurface {
+        id: settingsDialog
+        anchors.centerIn: parent
+        width: Math.round(Math.min(Math.max(Style.space(780), settingsWin.width * 0.74), Style.space(1080)))
+        height: Math.round(Math.min(Math.max(Style.space(540), settingsWin.height * 0.78), Style.space(720)))
+        color: Commons.Color.popups.background
+        borderSpec: Border.surfaceSpec("popups", "border", Commons.Color.popups.border, Math.max(1, Style.space(2)))
+        radius: Style.cornerRadius
+        padding: Style.space(16)
+
+        MouseArea {
+          anchors.fill: parent
+          z: -1
+        }
+
         Column {
-          width: parent.width
-          height: parent.height - topBar.height - Style.space(26)
-          visible: win.activeTab === "settings"
-          spacing: Style.space(10)
+          id: settingsRootCol
+          anchors.fill: parent
+          anchors.margins: settingsDialog.padding
+          spacing: Style.space(12)
+
+          // ================= SETTINGS TOP BAR =================
+          Item {
+            id: settingsTopBar
+            width: parent.width
+            height: Style.space(34)
+
+            Row {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                text: "󰸉  " + strings.t("title")
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.title
+                font.bold: true
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Item { width: Style.space(4); height: 1 }
+
+              Button {
+                width: Style.space(116)
+                height: Style.space(32)
+                iconText: "󰋹"
+                text: strings.t("tab.gallery")
+                foreground: Commons.Color.popups.text
+                selected: false
+                bordered: true
+                onClicked: win.switchTab("gallery")
+              }
+
+              Button {
+                width: Style.space(116)
+                height: Style.space(32)
+                iconText: "󰒓"
+                text: strings.t("tab.settings")
+                foreground: Commons.Color.popups.text
+                selected: true
+                bordered: true
+                onClicked: win.switchTab("settings")
+              }
+            }
+
+            Row {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(6)
+
+              Button {
+                width: Style.space(32)
+                height: Style.space(32)
+                iconText: "󰑐"
+                tooltipText: strings.t("action.refresh")
+                foreground: Commons.Color.popups.text
+                bordered: true
+                enabled: !(host && host.busy) && !win.listLoading
+                opacity: enabled ? 1.0 : 0.45
+                onClicked: {
+                  if (host) host.runAction(["refresh"], "", function() { win.fetchGallery(false) })
+                }
+              }
+
+              Button {
+                width: Style.space(32)
+                height: Style.space(32)
+                iconText: "󰅙"
+                tooltipText: strings.t("action.close")
+                foreground: Commons.Color.popups.text
+                bordered: true
+                onClicked: win.dismiss()
+              }
+            }
+          }
+
+          PanelSeparator {
+            width: parent.width
+            foreground: Commons.Color.popups.text
+          }
+
+          Column {
+            width: parent.width
+            height: parent.height - settingsTopBar.height - Style.space(26)
+            spacing: Style.space(10)
 
           Flickable {
             id: settingsScroll
