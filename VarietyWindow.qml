@@ -784,6 +784,24 @@ Item {
                 cellWidth: Math.floor(width / 3)
                 cellHeight: Math.round(cellWidth * 0.68)
                 boundsBehavior: Flickable.StopAtBounds
+
+                WheelHandler {
+                  acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                  target: null
+                  onWheel: function(event) {
+                    var factor = Style.touchpadScrollFactor || 3.0
+                    var delta = event.pixelDelta.y * factor
+                      || event.angleDelta.y / 120 * grid.cellHeight * 1.15
+                    if (delta === 0) {
+                      event.accepted = false
+                      return
+                    }
+                    var bottom = grid.originY + Math.max(0, grid.contentHeight - grid.height)
+                    grid.contentY = Math.max(grid.originY, Math.min(bottom, grid.contentY - delta))
+                    event.accepted = true
+                  }
+                }
+
                 onContentYChanged: {
                   if (win.hasMore && !win.listLoading && galleryModel.count > 0
                       && contentHeight > height
@@ -1336,6 +1354,23 @@ Item {
             contentHeight: settingsForm.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              target: null
+              onWheel: function(event) {
+                var factor = Style.touchpadScrollFactor || 3.0
+                var delta = event.pixelDelta.y * factor
+                  || event.angleDelta.y / 120 * Style.space(90)
+                if (delta === 0) {
+                  event.accepted = false
+                  return
+                }
+                var bottom = settingsScroll.originY + Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+                settingsScroll.contentY = Math.max(settingsScroll.originY, Math.min(bottom, settingsScroll.contentY - delta))
+                event.accepted = true
+              }
+            }
 
             Column {
               id: settingsForm
